@@ -1,47 +1,48 @@
 # Backend TODO
 
-The Phase 1 React UI intentionally does not invent backend endpoints. The
-following capabilities are represented by clearly marked placeholders until
-the Agent API exposes them.
+ComplaintManagementSystem project registration, local Docker discovery,
+project-scoped monitoring, persisted project incidents, and policy-gated
+`restart_service` recovery are implemented. The current connector is explicitly
+local-only; these capabilities are not presented as remote-ready.
 
-## Project and environment management
+## Project and connector management
 
-- Create, list, update, and archive projects.
-- Connect repositories and project-level source-control metadata.
-- Create and select production, staging, and development environments.
-- Associate a project/environment with the Agent API target.
-- Store project-level service relationships and health configuration.
+- Add authenticated project rename, update, archive, and delete operations.
+- Implement remote connector enrollment/authentication and lifecycle management.
+- Add deployment-specific connectors beyond local Docker Compose.
+- Expand the supported generic health profiles beyond Node.js/Express/SQLite.
+- Add a real source checkout/build/deploy flow; public GitHub metadata
+  verification does not prove which code is running.
+- Add multiple environments per project and persist environment selection.
 
-## Integrations
+## Integrations and notifications
 
-- Persist integration configuration and credentials.
-- Perform connection checks for infrastructure, cloud, database, monitoring,
-  source-control, communication, and AI providers.
-- Report connection status and last checked time.
+- Persist and rotate integration credentials using a production secrets store.
+- Add connection checks for cloud, monitoring, communication, and AI providers.
+- Send operator notifications through Slack/email or another configured channel.
 
-## Historical data
+## Historical data and analytics
 
-- Persist incidents beyond the current Agent process.
-- Persist incident reports, attempts, handoffs, and event history.
-- Provide historical healing outcomes for healing-history and analytics.
-- Provide verified MTTD, MTTR, success rate, frequency, and intervention
+- Persist the legacy TicketNest Agent's incidents and event history across
+  Agent restarts.
+- Provide verified cross-project MTTD, MTTR, success rate, and intervention
   metrics.
+- Define retention and export policies for project health histories and logs.
 
 ## Developer APIs
 
-- Create and revoke API keys.
-- Configure webhook endpoints and event subscriptions.
-- Return webhook delivery history and retry status.
+- Create and revoke workspace API keys.
+- Configure webhooks, event subscriptions, delivery history, and retries.
 
-## User and notification settings
+## Users and workspace settings
 
-- Replace the dummy authentication provider with real authentication.
+- Replace demo authentication with a real identity provider.
 - Manage users, roles, workspace membership, and security settings.
-- Persist general settings, notification channels, and notification preferences.
-- Return audit history for configuration and approval changes.
+- Persist general settings, notification preferences, and audit history.
 
 ## Agent configuration
 
-- Persist mode, approval timeout, attempt limit, and model configuration.
-- Return a durable policy configuration and policy-change history.
-- Expose the current project/environment assignment for the Agent.
+- Persist and expose project-level approval timeout, attempt limits, and model
+  configuration.
+- Return durable policy configuration and policy-change history.
+- Add policy review and audit records for project permission changes.

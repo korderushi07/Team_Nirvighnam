@@ -1,7 +1,11 @@
 """Small control API the dashboard talks to."""
-from fastapi import FastAPI, HTTPException
+import hmac
+
+from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
+
+import settings as S
 
 
 class ModeBody(BaseModel):
@@ -16,12 +20,28 @@ class DecisionBody(BaseModel):
     decision: str  # approve | deny
 
 
-def create_app(healer):
+class ProjectCreateBody(BaseModel):
+    project_name: str
+    github_repository: str
+    project_type: str = "generic_http"
+    deployment_type: str = "docker-compose"
+    health_endpoints: dict[str, str] | None = None
+    health_checks: dict[str, dict] | None = None
+
+
+class ProjectPermissionsBody(BaseModel):
+    service_whitelist: list[str]
+    healing_permissions: dict[str, bool]
+    mode: str = "shadow"
+    confirm_autonomous: bool = False
+
+
+def create_app(healer, project_control=None):
     app = FastAPI(title="Self-healing agent control API")
     app.add_middleware(
         CORSMiddleware,
         allow_origins=["http://localhost:5173"],
-        allow_methods=["GET", "POST"],
+        allow_methods=["GET", "POST", "PUT"],
         allow_headers=["*"],
     )
 
@@ -83,5 +103,162 @@ def create_app(healer):
     def reset():
         healer.reset()
         return {"ok": True}
+
+    def projects_service():
+        if project_control is None:
+            raise HTTPException(503, "project registry is unavailable")
+        return project_control
+
+    def is_admin(token):
+        return bool(S.ADMIN_TOKEN and token and hmac.compare_digest(token, S.ADMIN_TOKEN))
+
+    def project_auth(project_id, request):
+        """The dashboard server authenticates with the admin token (never exposed to the browser);
+        direct API callers can still use the project-scoped token."""
+        service = projects_service()
+        if not service.registry.get(project_id):
+            raise HTTPException(404, "project not found")
+        if is_admin(request.headers.get("x-admin-token")):
+            return service
+        if not service.registry.authorize(project_id, request.headers.get("x-project-token")):
+            raise HTTPException(401, "a valid project-scoped token is required")
+        return service
+
+    def project_error(error):
+        if isinstance(error, KeyError):
+            raise HTTPException(404, str(error).strip("'"))
+        if isinstance(error, ValueError):
+            raise HTTPException(400, str(error))
+        raise HTTPException(502, f"{type(error).__name__}: {str(error)[:200]}")
+
+    def require_admin(token):
+        """Listing and creating projects need the admin token when NIRVIGHNAM_ADMIN_TOKEN is set.
+        The dashboard proxy adds it server-side, so the browser never sees it."""
+        if S.ADMIN_TOKEN and not (token and hmac.compare_digest(token, S.ADMIN_TOKEN)):
+            raise HTTPException(401, "admin token required")
+
+    @app.get("/projects")
+    def projects_list(x_admin_token: str | None = Header(default=None, alias="X-Admin-Token")):
+        require_admin(x_admin_token)
+        service = projects_service()
+        # redacted: health payloads, containers and logs need the project-scoped token
+        return [service._public_summary(project) for project in service.registry.list()]
+
+    @app.post("/projects")
+    def projects_create(body: ProjectCreateBody,
+                        x_admin_token: str | None = Header(default=None, alias="X-Admin-Token")):
+        require_admin(x_admin_token)
+        service = projects_service()
+        try:
+            if body.deployment_type != "docker-compose":
+                raise ValueError("Only Docker Compose deployment is currently supported")
+            project, token = service.create_project(body.model_dump())
+            return {"project": service._safe_project(project), "project_token": token}
+        except Exception as error:
+            project_error(error)
+
+    @app.get("/projects/{project_id}")
+    def projects_get(project_id: str, request: Request):
+        service = project_auth(project_id, request)
+        return service._safe_project(service.registry.get(project_id))
+
+    @app.post("/projects/{project_id}/github/verify")
+    def projects_github_verify(project_id: str, request: Request):
+        service = project_auth(project_id, request)
+        try:
+            return service.verify_github(project_id)
+        except Exception as error:
+            project_error(error)
+
+    @app.post("/projects/{project_id}/connector/test")
+    def projects_connector_test(project_id: str, request: Request):
+        service = project_auth(project_id, request)
+        try:
+            return service.test_connector(project_id)
+        except Exception as error:
+            project_error(error)
+
+    @app.post("/projects/{project_id}/discover")
+    def projects_discover(project_id: str, request: Request):
+        service = project_auth(project_id, request)
+        try:
+            return {"services": service.discover(project_id)}
+        except Exception as error:
+            project_error(error)
+
+    @app.post("/projects/{project_id}/check")
+    def projects_check(project_id: str, request: Request):
+        service = project_auth(project_id, request)
+        try:
+            return service.check_now(project_id)
+        except Exception as error:
+            project_error(error)
+
+    @app.put("/projects/{project_id}/permissions")
+    def projects_permissions(project_id: str, body: ProjectPermissionsBody,
+                             request: Request):
+        service = project_auth(project_id, request)
+        try:
+            return service._safe_project(service.set_permissions(project_id, body.model_dump()))
+        except Exception as error:
+            project_error(error)
+
+    @app.get("/projects/{project_id}/state")
+    def projects_state(project_id: str, request: Request):
+        service = project_auth(project_id, request)
+        return service.project_state(project_id)
+
+    @app.get("/projects/{project_id}/events")
+    def projects_events(project_id: str, request: Request, after: int = 0):
+        service = project_auth(project_id, request)
+        return service.registry.events(project_id, after=max(0, after))
+
+    @app.get("/projects/{project_id}/incidents")
+    def projects_incidents(project_id: str, request: Request):
+        service = project_auth(project_id, request)
+        return service.registry.incidents(project_id)
+
+    @app.get("/projects/{project_id}/incidents/{incident_id}")
+    def projects_incident(project_id: str, incident_id: str,
+                          request: Request):
+        service = project_auth(project_id, request)
+        incident = service.registry.incident(project_id, incident_id)
+        if not incident:
+            raise HTTPException(404, "incident not found")
+        return incident
+
+    @app.post("/projects/{project_id}/investigate")
+    def projects_investigate(project_id: str, request: Request):
+        service = project_auth(project_id, request)
+        try:
+            incident = service.investigate(project_id)
+            return {"incident": incident["id"]}
+        except Exception as error:
+            project_error(error)
+
+    @app.post("/projects/{project_id}/approvals/{approval_id}")
+    def projects_approval(project_id: str, approval_id: str, body: DecisionBody,
+                          request: Request):
+        service = project_auth(project_id, request)
+        if not service.decide_approval(project_id, approval_id, body.decision):
+            raise HTTPException(404, "no pending approval with that id")
+        return {"ok": True}
+
+    @app.post("/projects/{project_id}/breaker/reset")
+    def projects_breaker_reset(project_id: str, request: Request):
+        service = project_auth(project_id, request)
+        try:
+            return service._safe_project(service.reset_breaker(project_id))
+        except Exception as error:
+            project_error(error)
+
+    @app.get("/projects/{project_id}/logs/{service_name}")
+    def projects_logs(project_id: str, service_name: str,
+                      request: Request):
+        service = project_auth(project_id, request)
+        try:
+            return service.logs(project_id, service_name)
+        except Exception as error:
+            project_error(error)
 
     return app

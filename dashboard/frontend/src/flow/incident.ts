@@ -152,7 +152,10 @@ export function readDiagnosis(value: unknown): Diagnosis | null {
 export type Health = { tone: Tone; label: string; sub: string }
 
 /** One headline for the whole service: what an operator actually wants to know. */
-export function healthOf(state: AgentState | undefined): Health {
+export function healthOf(
+  state: AgentState | undefined,
+  healthyText = 'Customers can book and receive tickets',
+): Health {
   if (!state) return { tone: '', label: 'Checking', sub: 'Connecting to the agent' }
   const last = state.canary.at(-1)
   const incident = state.incident
@@ -168,7 +171,7 @@ export function healthOf(state: AgentState | undefined): Health {
     return {
       tone: 'ok',
       label: 'Healthy',
-      sub: 'Customers can book and receive tickets',
+      sub: healthyText,
     }
   }
   const n = state.consecutive_failures

@@ -109,10 +109,109 @@ tests/      e2e_local.py (developer test, Docker ki zarurat nahi)
 
 ## 10. Abhi kya NAHI hai (aage ka kaam)
 - **Baseline comparison**: "raw LLM + shell, bina policy aur verification" wala bot, same faults par, numbers ke saath.
-- **Doosra target app** (kisi third-party Compose app par chalana, connector YAML ke saath).
+- **Remote connectors**: independent projects are supported through a local Docker connector; remote Docker/Kubernetes connectors are not implemented.
 - **Z3 policy solver** (abhi plain Python rules).
 - Slack/email jaisa asli operator notification (abhi dashboard par report aur approval).
 
 ## 11. Developer test (optional)
 Linux par local Postgres + Redis ho to: `pip install -r agent/requirements.txt && python tests/e2e_local.py`.
 Ye har fault ko mock LLM ke saath end-to-end chalata hai (Docker ke bina).
+
+## 12. Independent ComplaintManagementSystem project
+
+The root Express + SQLite app in
+[NehalM04/ComplaintManagementSystem](https://github.com/NehalM04/ComplaintManagementSystem)
+is the selected runtime. Its Docker setup is maintained in the sibling
+`ComplaintManagementSystem` checkout: `server.js`, port `3000`, with SQLite at
+`/data/storage.db` in a named Compose volume. The separate Java/Tomcat tree is
+not combined with this runtime.
+
+The project connector is **local-only**: the Agent container uses the host
+Docker socket to discover containers carrying the exact project and service
+labels. The dashboard/browser has no Docker socket access. Gemini can inspect
+real status/log evidence and request only `restart_service`; the project
+allowlist, existing R0-R8 policy engine, connector checks, and independent
+HTTP/application/SQLite verifier gate that action. This is not a remote-ready
+connector or a claim that GitHub metadata verification deploys the repository.
+
+### Run both applications (PowerShell)
+
+1. Start Nirvighnam from this repository. Configure `GEMINI_API_KEY` in `.env`
+   for a real Gemini-backed demo, then run:
+
+   ```powershell
+   if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+   # Edit .env and set GEMINI_API_KEY before starting.
+   docker compose up --build -d
+   ```
+
+   The Nirvighnam dashboard is at `http://localhost:8501`.
+
+2. Clone/open the target repository in a sibling folder and create the project
+   in Nirvighnam's **New project** flow. Copy its displayed `project_id`:
+
+   ```powershell
+   git clone https://github.com/NehalM04/ComplaintManagementSystem ..\ComplaintManagementSystem
+   Set-Location ..\ComplaintManagementSystem
+   if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+   ```
+
+   Set the Compose label to the exact project ID issued by Nirvighnam (the
+   default below matches a fresh `ComplaintManagementSystem` registration):
+
+   ```powershell
+   $env:NIRVIGHNAM_PROJECT_ID = 'complaintmanagementsystem'
+   $env:CMS_PORT = '3000'
+   docker compose -p cms-integration up --build -d
+   ```
+
+   If Nirvighnam issued a different ID, replace the example value with that
+   ID. Keep this PowerShell session/environment for later Compose operations.
+   The `cms-integration` project name keeps its SQLite volume stable.
+
+3. Return to the project's setup page and complete repository verification,
+   Docker connection, service discovery, live health check, and explicit
+   service permissions. The `/health` endpoint must report application and
+   SQLite status `ok` before monitoring can be enabled.
+
+Useful checks:
+
+```powershell
+docker compose -p cms-integration ps
+Invoke-RestMethod http://localhost:3000/health
+Invoke-RestMethod http://localhost:8100/projects
+```
+
+If a project page returns `a valid project-scoped token is required`, this browser
+does not hold the project's token (it is kept per dashboard address, so
+`localhost:5173` and `localhost:8501` are separate). Paste the token into
+**Restore access**, or issue a new one (the old one stops working):
+
+```powershell
+docker exec tn-agent python project_token.py rotate <project_id>
+```
+
+### Judge demo: approved recovery without touching TicketNest
+
+1. In project settings, allow only `backend`, enable `restart_service`, and
+   select **Approval** mode. Confirm the dashboard shows a passing baseline.
+2. In the same PowerShell session where `NIRVIGHNAM_PROJECT_ID` is set:
+
+   ```powershell
+   docker compose -p cms-integration stop backend
+   ```
+
+3. Open the CMS project incident. Inspect the captured container status and
+   actual Docker logs, Gemini diagnosis, and `Gate APPROVE` policy event.
+   Approve the proposed `backend` restart in the dashboard.
+4. Confirm the incident becomes **recovered** only after container, HTTP,
+   application, and SQLite checks pass. Confirm TicketNest remains running:
+
+   ```powershell
+   docker compose -p cms-integration ps
+   docker inspect tn-shop tn-worker tn-provider
+   ```
+
+5. Complaint data is stored in the Compose volume and should remain searchable
+   after a target-container restart. Do not use `docker compose down -v` if the
+   demo data must be retained.

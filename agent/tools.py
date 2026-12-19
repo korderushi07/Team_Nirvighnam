@@ -137,7 +137,7 @@ _TYPES = {"string": lambda v: isinstance(v, str),
           "array": lambda v: isinstance(v, list)}
 
 
-def validate_args(name, args):
+def validate_args(name, args, services=None):
     """Check a call against the tool's own JSON schema (required, unknown keys, types, enum).
     Returns an error string, or None if the arguments are valid (or the tool is unknown: the gate handles that)."""
     spec = SPEC_BY_NAME.get(name)
@@ -161,8 +161,9 @@ def validate_args(name, args):
         check = _TYPES.get(p.get("type"))
         if check and not check(val):
             return f"{name}: argument '{key}' must be of type {p['type']}, got {type(val).__name__}"
-        if "enum" in p and val not in p["enum"]:
-            return f"{name}: argument '{key}' must be one of {p['enum']}, got {val!r}"
+        allowed = services if services is not None and key == "service" and "enum" in p else p.get("enum")
+        if allowed is not None and val not in allowed:
+            return f"{name}: argument '{key}' must be one of {allowed}, got {val!r}"
         if "minimum" in p and type(val) in (int, float) and val < p["minimum"]:
             return f"{name}: argument '{key}' must be >= {p['minimum']}"
         if "maximum" in p and type(val) in (int, float) and val > p["maximum"]:

@@ -1,15 +1,21 @@
 import { useCallback, useState } from 'react'
-import { NavLink, Navigate, Outlet, useOutletContext, useParams } from 'react-router-dom'
 import {
-  useAgentIncidents,
-  useAgentState,
-} from '../hooks/useAgent'
+  NavLink,
+  Navigate,
+  Outlet,
+  useOutletContext,
+  useParams,
+} from 'react-router-dom'
+import { useQuery } from '@tanstack/react-query'
+import { projectApi } from '../lib/api'
+import { useAgentIncidents, useAgentState } from '../hooks/useAgent'
 import { useEventStream } from '../hooks/useEventStream'
 import type { AgentEvent, AgentState, IncidentSummary } from '../types/api'
 import { useServiceLinks } from './config'
 import { healthOf } from './incident'
 import { useProject, type Project } from './store'
 import { Badge, Dot, Frame, Icon } from './ui'
+import { ManagedProjectLayout } from './ManagedProject'
 
 export type ProjectContext = {
   project: Project
@@ -34,6 +40,35 @@ const TABS = [
 
 export function ProjectLayout() {
   const { id } = useParams()
+  const cached = useProject(id)
+  const projects = useQuery({
+    queryKey: ['managed-projects'],
+    queryFn: projectApi.list,
+    enabled: !cached?.backendManaged,
+  })
+  const isManaged =
+    cached?.backendManaged ||
+    projects.data?.some(
+      (item) =>
+        item.project_id === id && item.project_type !== 'ticketnest_legacy',
+    )
+  if (!cached && projects.isLoading) {
+    return (
+      <Frame
+        crumbs={[
+          { label: 'Projects', to: '/projects' },
+          { label: id ?? 'Project' },
+        ]}
+      >
+        <div className="card pad">Loading project…</div>
+      </Frame>
+    )
+  }
+  return isManaged ? <ManagedProjectLayout /> : <LegacyProjectLayout />
+}
+
+function LegacyProjectLayout() {
+  const { id } = useParams()
   const project = useProject(id)
   const links = useServiceLinks()
   const stateQuery = useAgentState()
@@ -47,7 +82,8 @@ export function ProjectLayout() {
   }, [])
 
   if (!project) return <Navigate to="/projects" replace />
-  if (!project.setupDone) return <Navigate to={`/p/${project.id}/setup`} replace />
+  if (!project.setupDone)
+    return <Navigate to={`/p/${project.id}/setup`} replace />
 
   const health = healthOf(stateQuery.data)
   const offline = stateQuery.isError
@@ -69,7 +105,11 @@ export function ProjectLayout() {
       tabs={
         <nav className="nv-tabs" aria-label="Project">
           {TABS.map(([path, label]) => (
-            <NavLink key={label} to={path ? `/p/${project.id}/${path}` : `/p/${project.id}`} end>
+            <NavLink
+              key={label}
+              to={path ? `/p/${project.id}/${path}` : `/p/${project.id}`}
+              end
+            >
               {label}
             </NavLink>
           ))}
@@ -88,7 +128,12 @@ export function ProjectLayout() {
             </Badge>
           )}
         </div>
-        <a className="btn sm" href={url} target="_blank" rel="noopener noreferrer">
+        <a
+          className="btn sm"
+          href={url}
+          target="_blank"
+          rel="noopener noreferrer"
+        >
           Visit <Icon.External size={14} />
         </a>
       </div>
@@ -96,7 +141,10 @@ export function ProjectLayout() {
       {offline ? (
         <div className="callout bad">
           <div className="callout-h">Cannot reach the agent</div>
-          <p className="dim">Make sure the agent container is running, then this page reconnects by itself.</p>
+          <p className="dim">
+            Make sure the agent container is running, then this page reconnects
+            by itself.
+          </p>
         </div>
       ) : null}
 

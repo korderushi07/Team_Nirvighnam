@@ -13,6 +13,8 @@ export type Project = {
   mode: AgentMode
   setupDone: boolean
   created: number
+  backendManaged?: boolean
+  githubRepository?: string
 }
 
 const PROJECTS_KEY = 'nv.projects.v1'
@@ -100,10 +102,32 @@ export function addProject(name: string, url: string): string {
   return id
 }
 
-export function updateProject(
-  id: string,
-  patch: Partial<Omit<Project, 'id'>>,
-) {
+export function rememberBackendProject(project: {
+  project_id: string
+  project_name: string
+  github_repository: string
+  mode: AgentMode
+  monitoring_status: string
+  created_at: number
+}) {
+  commitProjects([
+    ...projects.filter((item) => item.id !== project.project_id),
+    {
+      id: project.project_id,
+      name: project.project_name,
+      url: 'http://localhost:3000',
+      mode: project.mode,
+      setupDone:
+        project.monitoring_status === 'monitoring' ||
+        project.monitoring_status === 'degraded',
+      created: project.created_at * 1000,
+      backendManaged: true,
+      githubRepository: project.github_repository,
+    },
+  ])
+}
+
+export function updateProject(id: string, patch: Partial<Omit<Project, 'id'>>) {
   commitProjects(
     projects.map((project) =>
       project.id === id ? { ...project, ...patch } : project,

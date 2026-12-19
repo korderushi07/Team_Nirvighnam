@@ -10,6 +10,9 @@ from infra import DockerInfra
 from llm import make_llm
 from loop import Healer
 from monitor import Canary, Monitor
+from project_connector import LocalDockerConnector
+from project_control import ProjectControl
+from project_registry import ProjectRegistry
 
 
 def build(infra=None):
@@ -21,7 +24,30 @@ def build(infra=None):
     return healer
 
 
+def ensure_admin_token(path):
+    """Shared secret between the agent and the dashboard server (which mounts ./state read-only).
+    Generated once if NIRVIGHNAM_ADMIN_TOKEN is not set; the browser never sees it."""
+    import secrets
+    if os.path.exists(path):
+        with open(path, encoding="utf-8") as f:
+            token = f.read().strip()
+        if token:
+            return token
+    token = secrets.token_urlsafe(32)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(token)
+    return token
+
+
 if __name__ == "__main__":
+    S.ADMIN_TOKEN = S.ADMIN_TOKEN or ensure_admin_token(os.path.join(S.STATE_DIR, "admin.token"))
     healer = build()
     healer.start()
-    uvicorn.run(create_app(healer), host="0.0.0.0", port=8100, log_level="warning")
+    project_control = ProjectControl(
+        ProjectRegistry(S.PROJECTS_DB_PATH),
+        LocalDockerConnector(),
+        make_llm(),
+    )
+    project_control.start()
+    uvicorn.run(create_app(healer, project_control), host="0.0.0.0", port=8100, log_level="warning")

@@ -34,6 +34,9 @@ services:
     build: ./provider
     container_name: tn-provider
     <<: *restart
+    labels:
+      com.nirvighnam.project_id: ticketnest
+      com.nirvighnam.service_name: provider
 
   shop:
     build: ./shop
@@ -42,6 +45,9 @@ services:
     environment:
       DATABASE_URL: postgresql://shop:shop@db:5432/shop
       REDIS_URL: redis://redis:6379/0
+    labels:
+      com.nirvighnam.project_id: ticketnest
+      com.nirvighnam.service_name: shop
     ports:
       - "8000:8000"
     depends_on:
@@ -58,6 +64,9 @@ services:
       CONFIG_PATH: /config/worker.json
     volumes:
       - ./config:/config:ro
+    labels:
+      com.nirvighnam.project_id: ticketnest
+      com.nirvighnam.service_name: worker
     depends_on:
       db: {condition: service_healthy}
       redis: {condition: service_healthy}
@@ -114,6 +123,9 @@ services:
       SHOP_PUBLIC_URL: http://localhost:8000
       DISPLAY_TZ: ${DISPLAY_TZ:-Asia/Kolkata}
       SHOW_CHAOS: ${SHOW_CHAOS:-0}   # 1 = show the old "Break something" buttons in the dashboard
+      NIRVIGHNAM_ADMIN_TOKEN: ${NIRVIGHNAM_ADMIN_TOKEN:-}   # optional; else read from ./state/admin.token
+    volumes:
+      - ./state:/agent-state:ro   # only to read the agent-generated admin token; the proxy adds it server-side
     ports:
       - "8501:8501"
     depends_on:

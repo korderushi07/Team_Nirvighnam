@@ -34,12 +34,13 @@ def _result(decision, rules, rule=None, reason=None):
     return {"decision": decision, "rules": rules, "rule": rule, "reason": reason}
 
 
-def decide(name, args, mode, inc, toolbox):
+def decide(name, args, mode, inc, toolbox, allowed_services=None, validate_services=None):
     """Evaluate every rule for this call. The first failing rule (in ORDER) blocks; otherwise mode decides."""
+    service_scope = T.SERVICES if allowed_services is None else list(allowed_services)
     spec = T.SPEC_BY_NAME.get(name)
     if spec is None:
         return _result("block", [_r("R7", False, f"'{name}' is not a tool the agent has.")])
-    err = T.validate_args(name, args)
+    err = T.validate_args(name, args, services=validate_services)
     schema = _r("SCHEMA", not err, f"invalid arguments: {err}" if err else "arguments match the tool's schema")
     if err:   # nothing else can be evaluated safely on malformed arguments
         return _result("block", [schema])
@@ -55,16 +56,16 @@ def decide(name, args, mode, inc, toolbox):
     rules.append(_r("R0", diag, "diagnosis recorded for this attempt" if diag else
                     "no diagnosis yet: call record_diagnosis (root cause, evidence, confidence, planned action) first."))
     svc = args.get("service")
-    rules.append(_r("R1", svc is None or svc in T.SERVICES,
-                    f"service '{svc}' is outside the agent's scope." if svc is not None and svc not in T.SERVICES
+    rules.append(_r("R1", svc is None or svc in service_scope,
+                    f"service '{svc}' is outside the agent's scope." if svc is not None and svc not in service_scope
                     else "target is an app service"))
-    used = len(inc["mutations"])
+    used = len(inc.get("mutations", []))
     rules.append(_r("R2", used < S.MAX_ACTIONS,
                     f"{used}/{S.MAX_ACTIONS} successful actions used" if used < S.MAX_ACTIONS else
                     f"action budget of {S.MAX_ACTIONS} used up. Escalate with your findings."))
 
     if name == "restart_service":
-        n = sum(1 for m in inc["mutations"] if m["tool"] == "restart_service" and m["service"] == svc)
+        n = sum(1 for m in inc.get("mutations", []) if m["tool"] == "restart_service" and m["service"] == svc)
         rules.append(_r("R3", n < 2, f"{svc} restarted {n} time(s) in this incident" if n < 2 else
                         f"{svc} was already restarted {n} times in this incident; restarting again will not help."))
     else:

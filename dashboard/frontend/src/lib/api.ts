@@ -106,3 +106,156 @@ export const chaosApi = {
       method: 'POST',
     }),
 }
+
+const projectTokenKey = (id: string) => `nv.project-token.${id}`
+const volatileProjectTokens = new Map<string, string>()
+
+/** Kept per origin (all tabs of this dashboard), not per tab, so a new tab or a browser restart keeps access. */
+export function saveProjectToken(id: string, token: string): boolean {
+  volatileProjectTokens.set(id, token)
+  try {
+    window.localStorage.setItem(projectTokenKey(id), token)
+    return true
+  } catch {
+    return false
+  }
+}
+
+function readProjectToken(id: string): string {
+  const key = projectTokenKey(id)
+  try {
+    const stored = window.localStorage.getItem(key)
+    if (stored) return stored
+    const legacy = window.sessionStorage.getItem(key) // tokens saved before the localStorage switch
+    if (legacy) {
+      window.localStorage.setItem(key, legacy)
+      return legacy
+    }
+  } catch {
+    // Storage disabled: fall back to the in-memory token of this tab.
+  }
+  return volatileProjectTokens.get(id) ?? ''
+}
+
+function projectRequest<T>(
+  id: string,
+  path: string,
+  init?: RequestInit,
+): Promise<T> {
+  const token = readProjectToken(id)
+  return request<T>(`/api/agent/projects/${encodeURIComponent(id)}${path}`, {
+    ...init,
+    headers: {
+      ...init?.headers,
+      'x-project-token': token,
+    },
+  })
+}
+
+export const projectApi = {
+  list: () =>
+    request<import('../types/api').ManagedProjectSummary[]>(
+      '/api/agent/projects',
+    ),
+  create: (body: {
+    project_name: string
+    github_repository: string
+    project_type: string
+    deployment_type: string
+    health_endpoints: Record<string, string>
+    health_checks?: Record<
+      string,
+      Partial<import('../types/api').ProjectHealthCheck>
+    >
+  }) =>
+    request<import('../types/api').ProjectCreateResponse>(
+      '/api/agent/projects',
+      {
+        method: 'POST',
+        body: JSON.stringify(body),
+      },
+    ),
+  get: (id: string) =>
+    projectRequest<import('../types/api').ManagedProject>(id, ''),
+  verifyGitHub: (id: string) =>
+    projectRequest<{
+      status: string
+      full_name: string
+      default_branch: string
+      html_url: string
+      checked_at: number
+    }>(id, '/github/verify', { method: 'POST' }),
+  testConnector: (id: string) =>
+    projectRequest<{ connected: boolean; engine_version: string }>(
+      id,
+      '/connector/test',
+      {
+        method: 'POST',
+      },
+    ),
+  discover: (id: string) =>
+    projectRequest<{ services: import('../types/api').ProjectService[] }>(
+      id,
+      '/discover',
+      {
+        method: 'POST',
+      },
+    ),
+  check: (id: string) =>
+    projectRequest<import('../types/api').ProjectHealth>(id, '/check', {
+      method: 'POST',
+    }),
+  state: (id: string) =>
+    projectRequest<{
+      project: import('../types/api').ManagedProject
+      health: import('../types/api').ProjectHealth | null
+      health_history: import('../types/api').ProjectHealth[]
+      incidents: import('../types/api').ProjectIncident[]
+    }>(id, '/state'),
+  permissions: (
+    id: string,
+    body: {
+      service_whitelist: string[]
+      healing_permissions: { restart_service: boolean }
+      mode: import('../types/api').AgentMode
+      confirm_autonomous: boolean
+    },
+  ) =>
+    projectRequest<import('../types/api').ManagedProject>(id, '/permissions', {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  events: (id: string, after = 0) =>
+    projectRequest<import('../types/api').ProjectEvent[]>(
+      id,
+      `/events?after=${after}`,
+    ),
+  incidents: (id: string) =>
+    projectRequest<import('../types/api').ProjectIncident[]>(id, '/incidents'),
+  incident: (id: string, incidentId: string) =>
+    projectRequest<import('../types/api').ProjectIncident>(
+      id,
+      `/incidents/${encodeURIComponent(incidentId)}`,
+    ),
+  investigate: (id: string) =>
+    projectRequest<{ incident: string }>(id, '/investigate', {
+      method: 'POST',
+    }),
+  approve: (id: string, approvalId: string, decision: 'approve' | 'deny') =>
+    projectRequest<{ ok: boolean }>(
+      id,
+      `/approvals/${encodeURIComponent(approvalId)}`,
+      { method: 'POST', body: JSON.stringify({ decision }) },
+    ),
+  resetBreaker: (id: string) =>
+    projectRequest<import('../types/api').ManagedProject>(
+      id,
+      '/breaker/reset',
+      { method: 'POST' },
+    ),
+  logs: (id: string, service: string) =>
+    projectRequest<{ service: string; logs: string }>(
+      id,
+      `/logs/${encodeURIComponent(service)}`,
+    ),
+}

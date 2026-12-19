@@ -17,6 +17,19 @@ CONFIG = {
 }
 STATIC = Path(__file__).parent / "static"
 UPSTREAM = {"agent": AGENT, "chaos": CHAOS}
+ADMIN_TOKEN_FILE = Path(os.environ.get("ADMIN_TOKEN_FILE", "/agent-state/admin.token"))
+
+
+def admin_token():
+    """Injected server-side into agent calls; never sent to the browser. Env wins, else the file the agent
+    generates in ./state (re-read each call, so it works even if the agent started after the dashboard)."""
+    token = os.environ.get("NIRVIGHNAM_ADMIN_TOKEN", "").strip()
+    if token:
+        return token
+    try:
+        return ADMIN_TOKEN_FILE.read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
 
 app = FastAPI(title="Control Room")
 client = httpx.AsyncClient(timeout=httpx.Timeout(60.0, connect=4.0))
@@ -35,7 +48,7 @@ def config():
     return CONFIG
 
 
-@app.api_route("/api/{target}/{path:path}", methods=["GET", "POST"])
+@app.api_route("/api/{target}/{path:path}", methods=["GET", "POST", "PUT"])
 async def proxy(target: str, path: str, request: Request):
     base = UPSTREAM.get(target)
     if not base:
@@ -43,7 +56,11 @@ async def proxy(target: str, path: str, request: Request):
     try:
         r = await client.request(request.method, f"{base}/{path}", params=request.query_params,
                                  content=await request.body(),
-                                 headers={"content-type": request.headers.get("content-type", "application/json")})
+                                 headers={
+                                     "content-type": request.headers.get("content-type", "application/json"),
+                                     "x-project-token": request.headers.get("x-project-token", ""),
+                                     **({"x-admin-token": admin_token()} if target == "agent" else {}),
+                                 })
     except httpx.HTTPError as e:
         return JSONResponse({"error": f"{target} unreachable: {str(e)[:150]}"}, status_code=502)
     return Response(r.content, status_code=r.status_code, media_type=r.headers.get("content-type"))

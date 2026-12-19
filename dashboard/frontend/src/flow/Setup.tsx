@@ -1,17 +1,24 @@
 import { useState } from 'react'
 import type { ReactNode } from 'react'
 import { Navigate, useNavigate, useParams } from 'react-router-dom'
+import { useQuery } from '@tanstack/react-query'
+import { projectApi } from '../lib/api'
 import { useAgentModeMutation, useAgentState } from '../hooks/useAgent'
 import type { AgentMode, AgentState } from '../types/api'
 import { useServiceLinks } from './config'
 import type { Tone } from './incident'
 import { updateProject, useProject } from './store'
 import { Frame, Icon, Spinner } from './ui'
+import { ManagedProjectSetup } from './ManagedProject'
 
 type CheckState = 'pending' | 'ok' | 'warn' | 'fail'
 type Check = { id: string; title: string; state: CheckState; detail: string }
 
-function runChecks(state: AgentState | undefined, failed: boolean, loading: boolean): Check[] {
+function runChecks(
+  state: AgentState | undefined,
+  failed: boolean,
+  loading: boolean,
+): Check[] {
   if (failed) {
     return [
       {
@@ -23,13 +30,27 @@ function runChecks(state: AgentState | undefined, failed: boolean, loading: bool
     ]
   }
   if (loading || !state) {
-    return [{ id: 'agent', title: 'Agent API', state: 'pending', detail: 'Connecting…' }]
+    return [
+      {
+        id: 'agent',
+        title: 'Agent API',
+        state: 'pending',
+        detail: 'Connecting…',
+      },
+    ]
   }
-  const checks: Check[] = [{ id: 'agent', title: 'Agent API', state: 'ok', detail: 'Connected' }]
+  const checks: Check[] = [
+    { id: 'agent', title: 'Agent API', state: 'ok', detail: 'Connected' },
+  ]
 
   checks.push(
     state.llm_provider === 'mock'
-      ? { id: 'llm', title: 'AI model', state: 'warn', detail: 'Mock model (not real AI)' }
+      ? {
+          id: 'llm',
+          title: 'AI model',
+          state: 'warn',
+          detail: 'Mock model (not real AI)',
+        }
       : state.llm_ok === true
         ? { id: 'llm', title: 'AI model', state: 'ok', detail: state.llm }
         : state.llm_ok === false
@@ -39,12 +60,22 @@ function runChecks(state: AgentState | undefined, failed: boolean, loading: bool
               state: 'fail',
               detail: state.llm_error ?? 'Model check failed',
             }
-          : { id: 'llm', title: 'AI model', state: 'pending', detail: 'Checking…' },
+          : {
+              id: 'llm',
+              title: 'AI model',
+              state: 'pending',
+              detail: 'Checking…',
+            },
   )
 
   const containers = state.containers
   if ('error' in containers) {
-    checks.push({ id: 'svc', title: 'Services', state: 'warn', detail: 'Status unavailable' })
+    checks.push({
+      id: 'svc',
+      title: 'Services',
+      state: 'warn',
+      detail: 'Status unavailable',
+    })
   } else {
     const all = Object.values(containers)
     const up = all.filter((c) => c.state === 'running').length
@@ -59,9 +90,19 @@ function runChecks(state: AgentState | undefined, failed: boolean, loading: bool
   const last = state.canary.at(-1)
   checks.push(
     !last
-      ? { id: 'journey', title: 'Customer journey', state: 'pending', detail: 'Waiting for first check…' }
+      ? {
+          id: 'journey',
+          title: 'Customer journey',
+          state: 'pending',
+          detail: 'Waiting for first check…',
+        }
       : last.ok
-        ? { id: 'journey', title: 'Customer journey', state: 'ok', detail: 'Booking works end to end' }
+        ? {
+            id: 'journey',
+            title: 'Customer journey',
+            state: 'ok',
+            detail: 'Booking works end to end',
+          }
         : {
             id: 'journey',
             title: 'Customer journey',
@@ -72,9 +113,22 @@ function runChecks(state: AgentState | undefined, failed: boolean, loading: bool
   return checks
 }
 
-const MODES: Array<{ id: AgentMode; title: string; text: string; tag?: string }> = [
-  { id: 'shadow', title: 'Observe', text: 'Investigates and reports. Never changes anything.' },
-  { id: 'approval', title: 'Ask first', text: 'Proposes a fix and waits for your approval.' },
+const MODES: Array<{
+  id: AgentMode
+  title: string
+  text: string
+  tag?: string
+}> = [
+  {
+    id: 'shadow',
+    title: 'Observe',
+    text: 'Investigates and reports. Never changes anything.',
+  },
+  {
+    id: 'approval',
+    title: 'Ask first',
+    text: 'Proposes a fix and waits for your approval.',
+  },
   {
     id: 'autonomous',
     title: 'Autopilot',
@@ -89,8 +143,13 @@ function Stepper({ step }: { step: number }) {
   return (
     <ol className="stepper">
       {STEPS.map((label, index) => (
-        <li key={label} className={index === step ? 'on' : index < step ? 'done' : ''}>
-          <span className="stepper-n">{index < step ? <Icon.Check size={12} /> : index + 1}</span>
+        <li
+          key={label}
+          className={index === step ? 'on' : index < step ? 'done' : ''}
+        >
+          <span className="stepper-n">
+            {index < step ? <Icon.Check size={12} /> : index + 1}
+          </span>
           {label}
         </li>
       ))}
@@ -98,7 +157,12 @@ function Stepper({ step }: { step: number }) {
   )
 }
 
-const stateTone: Record<CheckState, Tone> = { pending: '', ok: 'ok', warn: 'warn', fail: 'bad' }
+const stateTone: Record<CheckState, Tone> = {
+  pending: '',
+  ok: 'ok',
+  warn: 'warn',
+  fail: 'bad',
+}
 
 function CheckRow({ check, index }: { check: Check; index: number }) {
   let mark: ReactNode = <Spinner />
@@ -115,6 +179,33 @@ function CheckRow({ check, index }: { check: Check; index: number }) {
 }
 
 export function Setup() {
+  const { id } = useParams()
+  const cached = useProject(id)
+  const projects = useQuery({
+    queryKey: ['managed-projects'],
+    queryFn: projectApi.list,
+    enabled: !cached?.backendManaged,
+  })
+  const isManaged =
+    cached?.backendManaged ||
+    projects.data?.some(
+      (project) =>
+        project.project_id === id &&
+        project.project_type !== 'ticketnest_legacy',
+    )
+  if (!cached && projects.isLoading) {
+    return (
+      <Frame
+        crumbs={[{ label: 'Projects', to: '/projects' }, { label: 'Setup' }]}
+      >
+        <div className="card pad">Loading project setup…</div>
+      </Frame>
+    )
+  }
+  return isManaged ? <ManagedProjectSetup /> : <LegacySetup />
+}
+
+function LegacySetup() {
   const { id } = useParams()
   const project = useProject(id)
   const navigate = useNavigate()
@@ -139,7 +230,9 @@ export function Setup() {
       updateProject(project.id, { mode, setupDone: true })
       navigate(`/p/${project.id}`)
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not apply the agent mode.')
+      setError(
+        e instanceof Error ? e.message : 'Could not apply the agent mode.',
+      )
     }
   }
 
@@ -157,22 +250,34 @@ export function Setup() {
         {step === 0 ? (
           <section className="rise">
             <h1>Connect {project.name}</h1>
-            <p className="dim">Checking that the agent can see and test your service.</p>
+            <p className="dim">
+              Checking that the agent can see and test your service.
+            </p>
             <div className="card checks">
               {checks.map((check, index) => (
                 <CheckRow check={check} index={index} key={check.id} />
               ))}
             </div>
             <div className="actions">
-              <button className="btn ghost" onClick={() => void state.refetch()}>
+              <button
+                className="btn ghost"
+                onClick={() => void state.refetch()}
+              >
                 Re-run checks
               </button>
-              <button className="btn primary" disabled={!connected} onClick={() => setStep(1)}>
+              <button
+                className="btn primary"
+                disabled={!connected}
+                onClick={() => setStep(1)}
+              >
                 Continue
               </button>
             </div>
             {hasFail ? (
-              <p className="err">Fix the failing check, then re-run. You can continue once the agent is connected.</p>
+              <p className="err">
+                Fix the failing check, then re-run. You can continue once the
+                agent is connected.
+              </p>
             ) : null}
           </section>
         ) : null}
@@ -180,7 +285,9 @@ export function Setup() {
         {step === 1 ? (
           <section className="rise">
             <h1>How much can it do?</h1>
-            <p className="dim">You can change this any time in project settings.</p>
+            <p className="dim">
+              You can change this any time in project settings.
+            </p>
             <div className="modes">
               {MODES.map((option) => (
                 <button
@@ -191,7 +298,9 @@ export function Setup() {
                 >
                   <span className="mode-head">
                     <b>{option.title}</b>
-                    {option.tag ? <span className="badge info">{option.tag}</span> : null}
+                    {option.tag ? (
+                      <span className="badge info">{option.tag}</span>
+                    ) : null}
                   </span>
                   <span className="dim">{option.text}</span>
                 </button>
@@ -228,7 +337,8 @@ export function Setup() {
               <div className="row">
                 <span className="dim">Checks</span>
                 <b>
-                  {checks.filter((check) => check.state === 'ok').length} of {checks.length} passing
+                  {checks.filter((check) => check.state === 'ok').length} of{' '}
+                  {checks.length} passing
                 </b>
               </div>
             </div>
@@ -237,7 +347,11 @@ export function Setup() {
               <button className="btn ghost" onClick={() => setStep(1)}>
                 Back
               </button>
-              <button className="btn primary" disabled={setMode.isPending} onClick={() => void launch()}>
+              <button
+                className="btn primary"
+                disabled={setMode.isPending}
+                onClick={() => void launch()}
+              >
                 {setMode.isPending ? 'Launching…' : 'Launch project'}
               </button>
             </div>

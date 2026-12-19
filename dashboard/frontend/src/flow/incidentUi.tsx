@@ -1,11 +1,6 @@
 import { useState } from 'react'
 import type { ReactNode } from 'react'
-import {
-  useApprovalMutation,
-  useContinueStepMutation,
-  useAgentIncident,
-  useReplayMutation,
-} from '../hooks/useAgent'
+import { useMutation } from '@tanstack/react-query'
 import { readString, toRecord } from '../lib/format'
 import type {
   AgentEvent,
@@ -28,6 +23,7 @@ import {
   type PhaseView,
 } from './incident'
 import { Markdown } from './Markdown'
+import { useProjectContext } from './ProjectLayout'
 import { Dot, useNow } from './ui'
 
 /* ------------------------------------------------------------------ progress strip */
@@ -81,7 +77,17 @@ export function ApprovalCard({
   approval: Approval
   timeoutSeconds: number
 }) {
-  const decide = useApprovalMutation()
+  const { backend } = useProjectContext()
+  const decide = useMutation({
+    mutationFn: ({
+      id,
+      decision,
+    }: {
+      id: string
+      decision: 'approve' | 'deny'
+    }) => backend.approve(id, decision),
+    onSuccess: backend.refresh,
+  })
   const now = useNow()
   const left = approval.ts + timeoutSeconds - now / 1000
   return (
@@ -98,7 +104,9 @@ export function ApprovalCard({
         <button
           className="btn sm ok"
           disabled={decide.isPending}
-          onClick={() => decide.mutate({ id: approval.id, decision: 'approve' })}
+          onClick={() =>
+            decide.mutate({ id: approval.id, decision: 'approve' })
+          }
         >
           Approve
         </button>
@@ -114,21 +122,35 @@ export function ApprovalCard({
   )
 }
 
-export function PauseCard({ pause }: { pause: NonNullable<AgentState['pause']> }) {
-  const next = useContinueStepMutation()
+export function PauseCard({
+  pause,
+}: {
+  pause: NonNullable<AgentState['pause']>
+}) {
+  const { backend } = useProjectContext()
+  const next = useMutation({
+    mutationFn: backend.continueStep,
+    onSuccess: backend.refresh,
+  })
   const now = useNow()
   return (
     <div className="callout info">
       <div className="callout-h">
         <Dot tone="info" live /> Paused before the next step
-        <span className="dim mono right">continues in {mmss(pause.deadline - now / 1000)}</span>
+        <span className="dim mono right">
+          continues in {mmss(pause.deadline - now / 1000)}
+        </span>
       </div>
       <code className="block">
         {pause.tool}({cut(pause.args, 140)})
       </code>
       {pause.why ? <p className="dim">{cut(pause.why, 240)}</p> : null}
       <div className="callout-actions">
-        <button className="btn sm" disabled={next.isPending} onClick={() => next.mutate()}>
+        <button
+          className="btn sm"
+          disabled={next.isPending}
+          onClick={() => next.mutate()}
+        >
           Continue
         </button>
       </div>
@@ -151,7 +173,19 @@ export function Outcome({
   detail: IncidentDetail | undefined
   verifyWhy: string
 }) {
-  const replay = useReplayMutation()
+  const { backend } = useProjectContext()
+  const replay = useMutation({
+    mutationFn: ({
+      incidentId,
+      jobId,
+      decision,
+    }: {
+      incidentId: string
+      jobId: string
+      decision: 'approve' | 'deny'
+    }) => backend.replay(incidentId, jobId, decision),
+    onSuccess: backend.refresh,
+  })
   if (incident.status === 'investigating') return null
   const handoff = toRecord(detail?.handoff)
   const replays = Array.isArray(handoff.proposed_replays)
@@ -168,17 +202,23 @@ export function Outcome({
   }
 
   if (incident.status === 'escalated') {
-    const attempts = Array.isArray(handoff.attempts) ? handoff.attempts.map((a) => toRecord(a)) : []
+    const attempts = Array.isArray(handoff.attempts)
+      ? handoff.attempts.map((a) => toRecord(a))
+      : []
     const steps = strings(handoff.suggested_operator_steps)
     return (
       <div className="callout bad">
         <div className="callout-h">
           Needs an operator
           <span className="dim right">
-            {incident.escalation_reason ?? readString(handoff.escalation_reason)}
+            {incident.escalation_reason ??
+              readString(handoff.escalation_reason)}
           </span>
         </div>
-        <p>{readString(handoff.root_cause_hypothesis) || 'No root cause recorded.'}</p>
+        <p>
+          {readString(handoff.root_cause_hypothesis) ||
+            'No root cause recorded.'}
+        </p>
         {attempts.length ? (
           <ul className="plain">
             {attempts.map((attempt, index) => (
@@ -189,7 +229,9 @@ export function Outcome({
             ))}
           </ul>
         ) : null}
-        <p className="dim">Still broken: {readString(handoff.still_broken) || 'unknown'}</p>
+        <p className="dim">
+          Still broken: {readString(handoff.still_broken) || 'unknown'}
+        </p>
         {steps.length ? (
           <ol className="plain">
             {steps.map((step, index) => (
@@ -201,11 +243,15 @@ export function Outcome({
     )
   }
 
-  const notes = [...new Set(replays.map((item) => readString(item.note)).filter(Boolean))]
+  const notes = [
+    ...new Set(replays.map((item) => readString(item.note)).filter(Boolean)),
+  ]
   return (
     <div className="callout warn">
       <div className="callout-h">Mitigated, follow-up needed</div>
-      <p className="dim">Still broken: {readString(handoff.still_broken) || 'see report'}</p>
+      <p className="dim">
+        Still broken: {readString(handoff.still_broken) || 'see report'}
+      </p>
       {replays.length ? (
         <div className="replays">
           {replays.map((item) => {
@@ -225,14 +271,26 @@ export function Outcome({
                     <button
                       className="btn sm ok"
                       disabled={replay.isPending}
-                      onClick={() => replay.mutate({ incidentId: incident.id, jobId, decision: 'approve' })}
+                      onClick={() =>
+                        replay.mutate({
+                          incidentId: incident.id,
+                          jobId,
+                          decision: 'approve',
+                        })
+                      }
                     >
                       Approve
                     </button>
                     <button
                       className="btn sm"
                       disabled={replay.isPending}
-                      onClick={() => replay.mutate({ incidentId: incident.id, jobId, decision: 'deny' })}
+                      onClick={() =>
+                        replay.mutate({
+                          incidentId: incident.id,
+                          jobId,
+                          decision: 'deny',
+                        })
+                      }
                     >
                       Dismiss
                     </button>
@@ -254,7 +312,9 @@ export function Outcome({
 
 /* ------------------------------------------------------------------ helpers */
 
-export function latestDiagnosis(detail: IncidentDetail | undefined): Diagnosis | null {
+export function latestDiagnosis(
+  detail: IncidentDetail | undefined,
+): Diagnosis | null {
   const attempts = detail?.attempts ?? []
   for (let i = attempts.length - 1; i >= 0; i -= 1) {
     const diagnosis = readDiagnosis(attempts[i].diagnosis)
@@ -263,10 +323,17 @@ export function latestDiagnosis(detail: IncidentDetail | undefined): Diagnosis |
   return null
 }
 
-export function latestVerify(events: AgentEvent[]): Record<string, unknown> | null {
+export function latestVerify(
+  events: AgentEvent[],
+): Record<string, unknown> | null {
   for (let i = events.length - 1; i >= 0; i -= 1) {
     const event = events[i]
-    if (event.type === 'step' && event.phase === 'verify' && event.status !== 'running' && event.detail) {
+    if (
+      event.type === 'step' &&
+      event.phase === 'verify' &&
+      event.status !== 'running' &&
+      event.detail
+    ) {
       return toRecord(event.detail)
     }
   }
@@ -324,7 +391,9 @@ function PhaseDetail({
   timeoutSeconds: number
 }) {
   if (view.status === 'not reached') {
-    return <p className="dim">Not reached. The attempt ended before this step.</p>
+    return (
+      <p className="dim">Not reached. The attempt ended before this step.</p>
+    )
   }
   if (view.key === 'diagnose') {
     const calls = readCalls(attemptEvents)
@@ -334,12 +403,18 @@ function PhaseDetail({
       .find(Boolean)
     return (
       <div>
-        {calls.length === 0 ? <p className="dim">No read-only tool calls yet.</p> : null}
+        {calls.length === 0 ? (
+          <p className="dim">No read-only tool calls yet.</p>
+        ) : null}
         {calls.map((call, index) => (
           <div className="call" key={index}>
             <code>{cut(call.tool, 140)}</code>
-            {call.why ? <p className="dim italic">{cut(call.why, 220)}</p> : null}
-            {call.result ? <p className="mono dim">→ {cut(call.result, 260)}</p> : null}
+            {call.why ? (
+              <p className="dim italic">{cut(call.why, 220)}</p>
+            ) : null}
+            {call.result ? (
+              <p className="mono dim">→ {cut(call.result, 260)}</p>
+            ) : null}
           </div>
         ))}
         {diagnosis ? <DiagnosisBlock diagnosis={diagnosis} /> : null}
@@ -348,12 +423,15 @@ function PhaseDetail({
   }
 
   if (view.key === 'policy') {
-    if (view.events.length === 0) return <p className="dim">No state-changing action proposed yet.</p>
+    if (view.events.length === 0)
+      return <p className="dim">No state-changing action proposed yet.</p>
     return (
       <div>
         {view.events.map((event) => {
           const detail = toRecord(event.detail)
-          const ruleList = Array.isArray(detail.rules) ? detail.rules.map((r) => toRecord(r)) : []
+          const ruleList = Array.isArray(detail.rules)
+            ? detail.rules.map((r) => toRecord(r))
+            : []
           return (
             <div className="call" key={event.id}>
               <code>
@@ -370,9 +448,13 @@ function PhaseDetail({
                       <Dot tone={rule.ok ? 'ok' : 'bad'} />
                       <span className="mono">{id}</span>
                       <span className="dim">
-                        {id === 'R0' ? 'Diagnosis first' : cut(rules[id] ?? '', 40)}
+                        {id === 'R0'
+                          ? 'Diagnosis first'
+                          : cut(rules[id] ?? '', 40)}
                       </span>
-                      <span className="rule-note dim">{cut(rule.note, 200)}</span>
+                      <span className="rule-note dim">
+                        {cut(rule.note, 200)}
+                      </span>
                     </div>
                   )
                 })}
@@ -389,7 +471,11 @@ function PhaseDetail({
     return (
       <div>
         {approvals.map((approval) => (
-          <ApprovalCard key={approval.id} approval={approval} timeoutSeconds={timeoutSeconds} />
+          <ApprovalCard
+            key={approval.id}
+            approval={approval}
+            timeoutSeconds={timeoutSeconds}
+          />
         ))}
         {done.length === 0 && approvals.length === 0 ? (
           <p className="dim">No action executed yet.</p>
@@ -398,7 +484,9 @@ function PhaseDetail({
           const detail = toRecord(event.detail)
           return (
             <div className="call" key={event.id}>
-              <span className={`badge ${stepTone(event.status ?? '')}`}>{event.status}</span>{' '}
+              <span className={`badge ${stepTone(event.status ?? '')}`}>
+                {event.status}
+              </span>{' '}
               <code>
                 {readString(detail.tool)} {cut(detail.args, 140)}
               </code>
@@ -416,25 +504,56 @@ function PhaseDetail({
     )
   }
 
-  const verify = [...view.events].reverse().find((e) => e.status !== 'running' && e.detail)
+  const verify = [...view.events]
+    .reverse()
+    .find((e) => e.status !== 'running' && e.detail)
   const running = view.events.at(-1)?.status === 'running'
   if (!verify) {
     return (
       <p className="dim">
-        {running ? 'Verifying: the robot customer runs over a time window…' : 'Runs automatically after every successful change.'}
+        {running
+          ? 'Verifying recovery over a time window…'
+          : 'Runs automatically after every successful change.'}
       </p>
     )
   }
   const detail = toRecord(verify.detail)
   const checks = toRecord(detail.checks)
+  const verdict = String(detail.verdict ?? '')
+  if (Array.isArray(checks.services)) {
+    // generic projects: container + project-defined HTTP health rules, per service
+    return (
+      <div>
+        <p>
+          <span className={`badge ${verdict === 'recovered' ? 'ok' : 'bad'}`}>
+            {verdict.toUpperCase()}
+          </span>{' '}
+          <span className="dim">{readString(detail.why)}</span>
+        </p>
+        {checks.services.map((item) => {
+          const service = toRecord(item)
+          return (
+            <Row key={String(service.service)} label={String(service.service)}>
+              <Dot tone={service.passed ? 'ok' : 'bad'} /> container{' '}
+              {service.container_running ? 'running' : 'not running'} · HTTP{' '}
+              {String(service.http_status ?? '–')}
+            </Row>
+          )
+        })}
+      </div>
+    )
+  }
   const journeys = toRecord(checks.journeys)
   const stuck = Array.isArray(checks.stuck_orders) ? checks.stuck_orders : []
-  const dups = Array.isArray(checks.duplicate_tickets) ? checks.duplicate_tickets : []
-  const verdict = String(detail.verdict ?? '')
+  const dups = Array.isArray(checks.duplicate_tickets)
+    ? checks.duplicate_tickets
+    : []
   return (
     <div>
       <p>
-        <span className={`badge ${verdict === 'recovered' ? 'ok' : verdict === 'partial' ? 'warn' : 'bad'}`}>
+        <span
+          className={`badge ${verdict === 'recovered' ? 'ok' : verdict === 'partial' ? 'warn' : 'bad'}`}
+        >
           {verdict.toUpperCase()}
         </span>{' '}
         <span className="dim">{readString(detail.why)}</span>
@@ -443,7 +562,8 @@ function PhaseDetail({
         {String(journeys.passed ?? '?')}/{String(journeys.runs ?? '?')} passed
       </Row>
       <Row label="Queue">
-        {String(checks.queue_depth ?? '?')} waiting · {String(checks.dead_letter_depth ?? '?')} dead-letter
+        {String(checks.queue_depth ?? '?')} waiting ·{' '}
+        {String(checks.dead_letter_depth ?? '?')} dead-letter
       </Row>
       <Row label="Stuck orders">{stuck.length}</Row>
       <Row label="Duplicate tickets">{dups.length}</Row>
@@ -462,30 +582,48 @@ export function IncidentBody({
   events: AgentEvent[]
   state: AgentState
 }) {
-  const detailQuery = useAgentIncident(incident.id)
-  const detail = detailQuery.data
-  const incidentEvents = events.filter((event) => event.incident === incident.id)
+  const { backend } = useProjectContext()
+  const detail = backend.useIncidentDetail(incident.id)
+  const incidentEvents = events.filter(
+    (event) => event.incident === incident.id,
+  )
   const groups = groupByAttempt(incidentEvents)
   const attempts = [...groups.keys()].filter((n) => n > 0).sort((a, b) => a - b)
   const [attempt, setAttempt] = useState<number | null>(null)
   const [phase, setPhase] = useState<PhaseKey | null>(null)
 
-  const current = attempt !== null && attempts.includes(attempt) ? attempt : (attempts.at(-1) ?? 0)
+  const current =
+    attempt !== null && attempts.includes(attempt)
+      ? attempt
+      : (attempts.at(-1) ?? 0)
   const closed = incident.status !== 'investigating'
   const isLast = current === attempts.at(-1)
   const attemptEvents = groups.get(current) ?? []
-  const approvals = isLast ? state.approvals.filter((a) => a.incident === incident.id) : []
-  const views = phaseViews(attemptEvents, closed || !isLast, approvals.length > 0)
-  const active = views.find((view) => view.status === 'running' || view.status === 'waiting')
-  const fallback = [...views].reverse().find((view) => view.events.length)?.key ?? 'diagnose'
+  const approvals = isLast
+    ? state.approvals.filter((a) => a.incident === incident.id)
+    : []
+  const views = phaseViews(
+    attemptEvents,
+    closed || !isLast,
+    approvals.length > 0,
+  )
+  const active = views.find(
+    (view) => view.status === 'running' || view.status === 'waiting',
+  )
+  const fallback =
+    [...views].reverse().find((view) => view.events.length)?.key ?? 'diagnose'
   const selected = phase ?? active?.key ?? fallback
   const view = views.find((v) => v.key === selected) ?? views[0]
   const verify = latestVerify(incidentEvents)
-  const trigger = incidentEvents.find((e) => e.type === 'step' && e.phase === 'detect')
+  const trigger = incidentEvents.find(
+    (e) => e.type === 'step' && e.phase === 'detect',
+  )
 
   const download = () => {
     if (!detail?.brief) return
-    const url = URL.createObjectURL(new Blob([detail.brief], { type: 'text/markdown' }))
+    const url = URL.createObjectURL(
+      new Blob([detail.brief], { type: 'text/markdown' }),
+    )
     const link = document.createElement('a')
     link.href = url
     link.download = `${incident.id}.md`
@@ -503,7 +641,11 @@ export function IncidentBody({
       {attempts.length > 1 ? (
         <div className="chips">
           {attempts.map((n) => (
-            <button key={n} className={`chip ${n === current ? 'on' : ''}`} onClick={() => setAttempt(n)}>
+            <button
+              key={n}
+              className={`chip ${n === current ? 'on' : ''}`}
+              onClick={() => setAttempt(n)}
+            >
               Attempt {n}
             </button>
           ))}
@@ -511,7 +653,11 @@ export function IncidentBody({
       ) : null}
 
       {attempts.length === 0 ? (
-        <p className="dim">{closed ? 'No step data for this incident.' : 'Detected. The first attempt is starting…'}</p>
+        <p className="dim">
+          {closed
+            ? 'No step data for this incident.'
+            : 'Detected. The first attempt is starting…'}
+        </p>
       ) : (
         <>
           <PhaseStrip views={views} selected={selected} onSelect={setPhase} />
@@ -527,7 +673,11 @@ export function IncidentBody({
         </>
       )}
 
-      <Outcome incident={incident} detail={detail} verifyWhy={readString(verify?.why)} />
+      <Outcome
+        incident={incident}
+        detail={detail}
+        verifyWhy={readString(verify?.why)}
+      />
 
       {detail?.brief ? (
         <details className="report">
