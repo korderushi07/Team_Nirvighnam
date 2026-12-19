@@ -1,5 +1,6 @@
 """Small control API the dashboard talks to."""
 from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 
@@ -17,6 +18,12 @@ class DecisionBody(BaseModel):
 
 def create_app(healer):
     app = FastAPI(title="Self-healing agent control API")
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["http://localhost:5173"],
+        allow_methods=["GET", "POST"],
+        allow_headers=["*"],
+    )
 
     @app.get("/state")
     def state():

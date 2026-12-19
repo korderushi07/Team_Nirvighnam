@@ -2,6 +2,7 @@
 import os
 
 from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse
 
 import faults
@@ -17,6 +18,12 @@ env = faults.ChaosEnv(
     config_dir=E("CONFIG_DIR", "/config"),
 )
 app = FastAPI(title="Chaos controller")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:5173"],
+    allow_methods=["GET", "POST"],
+    allow_headers=["*"],
+)
 
 CONSOLE_HTML = r"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><title>Chaos Console</title>

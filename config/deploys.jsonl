@@ -1,1 +1,4 @@
 {"ts": 0, "service": "worker", "version": 1, "author": "ci", "note": "initial release"}
+{"ts": 1797703170.7708256, "service": "worker", "version": 2, "author": "release-bot", "note": "Migrate worker to provider v2 endpoint"}
+{"ts": 1797703180.8076293, "service": "worker", "version": 3, "author": "release-bot", "note": "Migrate worker to provider v2 endpoint"}
+{"ts": 1797703181.3394861, "service": "worker", "version": 4, "author": "release-bot", "note": "Migrate worker to provider v2 endpoint"}
