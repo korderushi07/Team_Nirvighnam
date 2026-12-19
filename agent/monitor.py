@@ -91,3 +91,68 @@ class Monitor(threading.Thread):
     def clear(self):
         with self._lock:
             self.results.clear()
+
+
+class SymptomWatcher(threading.Thread):
+    """Second trigger, read-only: orders stuck without a ticket, or a growing dead-letter queue.
+
+    The text it produces contains only symptoms (order ids, ages, counts), never a cause. Orders that were already
+    pending when the last incident closed are 'acknowledged' so they do not re-open the same incident forever.
+    """
+
+    def __init__(self, rows_fn, dead_len_fn, interval_s, pending_age_s):
+        super().__init__(daemon=True)
+        self.rows_fn, self.dead_len_fn = rows_fn, dead_len_fn
+        self.interval_s, self.pending_age_s = interval_s, pending_age_s
+        self._lock = threading.Lock()
+        self.ack, self.dead_base, self._symptom, self.last_error = set(), None, None, None
+
+    def run(self):
+        while True:
+            self.check()
+            time.sleep(self.interval_s)
+
+    def check(self):
+        try:
+            rows = self.rows_fn(
+                "SELECT id, round(extract(epoch from now()-created_at)) AS age_s FROM orders "
+                "WHERE ticket_status='pending' AND created_at < now() - make_interval(secs => %s) ORDER BY id LIMIT 20",
+                (self.pending_age_s,))
+            dead = int(self.dead_len_fn())
+        except Exception as e:  # noqa: BLE001
+            self.last_error = str(e)[:150]
+            return None
+        self.last_error = None
+        with self._lock:
+            if self.dead_base is None or dead < self.dead_base:
+                self.dead_base = dead
+            new = [r for r in rows if int(r["id"]) not in self.ack]
+            parts = []
+            if new:
+                oldest = max(int(float(r["age_s"])) for r in new)
+                parts.append(f"{len(new)} order(s) pending for more than {self.pending_age_s:.0f}s without a ticket: "
+                             + ", ".join(f"#{r['id']}" for r in new[:10]) + f" (oldest {oldest}s)")
+            if dead > self.dead_base:
+                parts.append(f"dead-letter queue grew from {self.dead_base} to {dead} job(s)")
+            self._symptom = "; ".join(parts) or None
+            return self._symptom
+
+    def symptom(self):
+        with self._lock:
+            return self._symptom
+
+    def acknowledge(self):
+        """At incident close: what is stranded now is known and in the report; only NEW symptoms trigger again."""
+        try:
+            rows = self.rows_fn("SELECT id FROM orders WHERE ticket_status='pending' ORDER BY id LIMIT 500")
+            dead = int(self.dead_len_fn())
+        except Exception as e:  # noqa: BLE001
+            self.last_error = str(e)[:150]
+            return
+        with self._lock:
+            self.ack |= {int(r["id"]) for r in rows}
+            self.dead_base, self._symptom = dead, None
+
+    def clear(self):
+        with self._lock:
+            self.ack, self.dead_base, self._symptom = set(), None, None

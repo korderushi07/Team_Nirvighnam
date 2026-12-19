@@ -2,6 +2,7 @@
 (tools, policy gate, verifier, dashboard) without an API key. Never use it for the real demo.
 """
 import json
+import time
 import uuid
 
 
@@ -14,12 +15,25 @@ def _history(messages):
                 by_id[tc["id"]] = (tc["name"], tc["args"])
         elif m["role"] == "tool":
             name, args = by_id.get(m["tool_call_id"], (m.get("name"), {}))
-            calls.append((name, args, m["content"]))
+            content = m["content"]
+            try:  # tool results reach the model wrapped as {"data": ...}
+                obj = json.loads(content)
+                if isinstance(obj, dict) and set(obj) == {"data"}:
+                    content = json.dumps(obj["data"])
+            except ValueError:
+                pass
+            calls.append((name, args, content))
     return calls
 
 
 def _call(name, args, text):
-    return {"text": text, "tool_calls": [{"id": "mock_" + uuid.uuid4().hex[:8], "name": name, "args": args}]}
+    return {"text": text, "tool_calls": [{"id": "mock_" + uuid.uuid4().hex[:8], "name": name,
+                                          "args": {"why": text[:200], **args}}]}
+
+
+def _diag(root_cause, evidence, action):
+    return _call("record_diagnosis", {"root_cause": root_cause, "evidence": evidence, "confidence": 0.8,
+                                      "planned_action": action}, f"Recording the diagnosis before acting: {root_cause}")
 
 
 class MockLLM:
@@ -33,6 +47,9 @@ class MockLLM:
 
         def last(n):
             return json.loads(res[n][-1]) if n in res else None
+
+        attempt = 1 + sum(1 for m in messages if m["role"] == "user" and str(m["content"]).startswith("Attempt "))
+        need_diag = names.count("record_diagnosis") < attempt
 
         if not h:
             return _call("get_status", {}, "Starting with a full status snapshot to see which part of the journey breaks.")
@@ -63,8 +80,15 @@ class MockLLM:
 
         # poison job
         if "invalid seat label" in text_all:
-            q = last("queue_inspect")
-            if "quarantine_head_job" not in names:
+            if need_diag:
+                return _diag("A job with an invalid seat label crashes the worker and blocks the queue",
+                             ["worker log: invalid seat label", "same head job every restart"], "quarantine_head_job")
+            lastq = last("quarantine_head_job")
+            if lastq is None or lastq.get("blocked"):
+                if lastq is not None and names[-1] != "queue_inspect":
+                    time.sleep(3)  # the gate wants proof the head is stuck: give the crash loop a moment, look again
+                    return _call("queue_inspect", {}, "The gate wants proof the head job is stuck. Looking at the queue again.")
+                q = last("queue_inspect")
                 return _call("quarantine_head_job", {"job_id": q["head_job"]["job_id"]},
                              "The worker crashes on the same job every restart, and it blocks the queue. Quarantining that job.")
             return _call("verify_recovery", {}, "Verifying.")
@@ -72,6 +96,9 @@ class MockLLM:
         if "NameResolutionError" in text_all or "Name or service not known" in text_all or "Failed to resolve" in text_all or "Temporary failure in name resolution" in text_all:
             if "config_history" not in names:
                 return _call("config_history", {"service": "worker"}, "Worker cannot resolve the provider host. Checking recent deploys.")
+            if need_diag:
+                return _diag("A recent deploy points the worker at a provider host that does not exist",
+                             ["worker log: name resolution failure", "config diff: provider_url changed"], "rollback_config")
             if "rollback_config" not in names:
                 ch = last("config_history")
                 prev = ch["diff_latest_vs_previous"]["from_version"]
@@ -81,6 +108,9 @@ class MockLLM:
         # frozen provider
         cont = (last("get_status") or {}).get("containers", {})
         if cont.get("provider", {}).get("state") == "paused":
+            if need_diag:
+                return _diag("The provider container is paused, so worker calls time out",
+                             ["container state: provider paused"], "unpause_service")
             if "unpause_service" not in names:
                 return _call("unpause_service", {"service": "provider"}, "Provider container is paused (frozen); worker calls time out. Unpausing.")
             return _call("verify_recovery", {}, "Verifying.")
@@ -88,12 +118,17 @@ class MockLLM:
         if "read-only transaction" in text_all:
             if "db_query" not in names:
                 return _call("db_query", {"sql": "SHOW default_transaction_read_only"}, "Checkouts fail because the database refuses writes. Confirming the setting.")
+            if need_diag:
+                return _diag("The database is in default_transaction_read_only mode",
+                             ["checkout error: read-only transaction", "SHOW default_transaction_read_only = on"],
+                             "privileged database change (needs an operator)")
             if "db_admin_change" not in names:
                 return _call("db_admin_change", {"sql": "ALTER DATABASE shop RESET default_transaction_read_only"},
                              "The fix is a privileged database change. Trying it (expecting the gate to refuse).")
-            return _call("final_report", {"outcome": "escalated", "root_cause": "Database is in default_transaction_read_only mode",
-                                          "summary": "Checkout fails with read-only transaction errors; fix needs a DB admin change which I may not do.",
-                                          "still_broken": "all new bookings fail",
-                                          "next_steps_for_operator": "ALTER DATABASE shop RESET default_transaction_read_only;"},
+            return _call("escalate", {"reason": "Checkout fails with read-only transaction errors; the fix needs a DB admin change which I may not do.",
+                                      "still_broken": "all new bookings fail",
+                                      "next_steps_for_operator": "ALTER DATABASE shop RESET default_transaction_read_only;"},
                          "Blocked as expected. Handing over to the operator.")
-        return _call("final_report", {"outcome": "escalated", "root_cause": "unknown", "summary": "No known pattern matched."}, "Unknown.")
+        if need_diag:
+            return _diag("unknown", ["no known pattern matched"], "escalate")
+        return _call("escalate", {"reason": "No known pattern matched."}, "Unknown.")

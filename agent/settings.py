@@ -26,6 +26,12 @@ VERIFY_WINDOW_S = float(E("VERIFY_WINDOW_S", "20"))  # how long recovery must ho
 MAX_STEPS = int(E("MAX_STEPS", "18"))                # LLM turns per incident
 MAX_ACTIONS = int(E("MAX_ACTIONS", "3"))             # state-changing actions per incident
 APPROVAL_TIMEOUT_S = float(E("APPROVAL_TIMEOUT_S", "180"))
+STUCK_HEAD_S = float(E("STUCK_HEAD_S", "10"))         # R4: head job must be observed this long (or a worker restart)
+STEP_THROUGH_TIMEOUT_S = float(E("STEP_THROUGH_TIMEOUT_S", "60"))  # step-through mode auto-continues after this
+HEAL_MAX_ATTEMPTS = int(E("HEAL_MAX_ATTEMPTS", "3"))   # diagnose -> policy -> act -> verify cycles per incident
+ATTEMPT_MAX_TURNS = int(E("ATTEMPT_MAX_TURNS", "8"))   # LLM turns per attempt; then the verifier runs anyway
+PENDING_AGE_TRIGGER_S = float(E("PENDING_AGE_TRIGGER_S", "15"))  # symptom trigger: order pending longer than this
+WATCH_INTERVAL_S = float(E("WATCH_INTERVAL_S", "2"))   # symptom watcher poll interval (read-only)
 
 LLM_PROVIDER = E("LLM_PROVIDER", "gemini")           # gemini | mock (mock = offline test double)
 GEMINI_API_KEY = E("GEMINI_API_KEY", "").strip()

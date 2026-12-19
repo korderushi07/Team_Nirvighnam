@@ -70,13 +70,27 @@ TOOL_SPECS = [
     {"name": "db_admin_change", "tier": FORBIDDEN,
      "description": "Apply a privileged/write change to the database (ALTER, UPDATE, INSERT...). You have no database write permission.",
      "parameters": _obj({"sql": {"type": "string"}}, ["sql"])},
+    {"name": "record_diagnosis", "tier": META,
+     "description": "Record your diagnosis for the CURRENT attempt before any change: root cause, the evidence you saw, "
+                    "confidence 0-1 and the one action you plan. The policy gate refuses every change until this exists.",
+     "parameters": _obj({"root_cause": {"type": "string"},
+                         "evidence": {"type": "array", "items": {"type": "string"}},
+                         "confidence": {"type": "number", "minimum": 0, "maximum": 1},
+                         "planned_action": {"type": "string"}},
+                        ["root_cause", "evidence", "confidence", "planned_action"])},
+    {"name": "escalate", "tier": META,
+     "description": "Hand the incident to a human operator. Only after record_diagnosis, and only when the only fix is something "
+                    "you are not allowed to do or that the gate blocks. Say what is still broken and what the operator should do.",
+     "parameters": _obj({"reason": {"type": "string"}, "still_broken": {"type": "string"},
+                         "next_steps_for_operator": {"type": "string"}}, ["reason"])},
     {"name": "verify_recovery", "tier": META,
-     "description": "Run the independent recovery check: robot customer must succeed repeatedly over a time window, queue must be drained, "
-                    "no duplicate tickets, no stuck orders. Call this after every fix. You cannot declare recovery yourself; this decides.",
+     "description": "Run the independent recovery check now (robot customer over a time window, queue drained, no duplicates, "
+                    "no stuck orders). The system already runs it after every successful change; call it only to check whether "
+                    "the problem went away by itself. You cannot declare recovery yourself; this decides.",
      "parameters": _obj({})},
     {"name": "final_report", "tier": META,
-     "description": "Finish the incident. outcome: recovered | partial | escalated. Include root cause, what you did, what is still broken, "
-                    "and what the operator must decide. Honest wording: say mitigation when the underlying cause is not fixed.",
+     "description": "Older way to finish: outcome escalated works like escalate; recovered/partial makes the system run the "
+                    "verifier, whose verdict decides. Prefer escalate. Honest wording: say mitigation when the cause is not fixed.",
      "parameters": _obj({
          "outcome": {"type": "string", "enum": ["recovered", "partial", "escalated"]},
          "root_cause": {"type": "string"},
@@ -86,7 +100,77 @@ TOOL_SPECS = [
          ["outcome", "root_cause", "summary"])},
 ]
 
+WHY_ARG = {"type": "string", "description": "One sentence (max 200 chars): your current hypothesis and what this call will test."}
+for _s in TOOL_SPECS:  # every tool asks for a 'why' first, so the reasoning shows up in the timeline (F18)
+    _p = _s["parameters"]
+    _p["properties"] = {"why": WHY_ARG, **_p["properties"]}
+    _p["required"] = ["why"] + [r for r in _p["required"] if r != "why"]
+
 SPEC_BY_NAME = {s["name"]: s for s in TOOL_SPECS}
+
+SHORT_FIELDS = {"email", "seat"}   # customer-controlled text: cap hard
+MAX_FIELD, MAX_SHORT_FIELD = 300, 80
+
+
+def _cap(v, key=None):
+    if isinstance(v, dict):
+        return {k: _cap(x, k) for k, x in v.items()}
+    if isinstance(v, (list, tuple)):
+        return [_cap(x, key) for x in v]
+    if isinstance(v, str):
+        n = MAX_SHORT_FIELD if key in SHORT_FIELDS else MAX_FIELD
+        if "\n" in v and key not in SHORT_FIELDS:   # multi-line text (logs): keep every line, cap each line
+            return [ln[:n] for ln in v.splitlines()]
+        return v if len(v) <= n else v[:n] + "…"
+    return v
+
+
+def wrap_result(result):
+    """Tool output for the LLM: always {"data": ...}, every string capped (untrusted text, F14)."""
+    return {"data": _cap(result)}
+
+
+_TYPES = {"string": lambda v: isinstance(v, str),
+          "integer": lambda v: type(v) is int,          # bool is not an integer here
+          "number": lambda v: type(v) in (int, float),
+          "boolean": lambda v: type(v) is bool,
+          "array": lambda v: isinstance(v, list)}
+
+
+def validate_args(name, args):
+    """Check a call against the tool's own JSON schema (required, unknown keys, types, enum).
+    Returns an error string, or None if the arguments are valid (or the tool is unknown: the gate handles that)."""
+    spec = SPEC_BY_NAME.get(name)
+    if spec is None:
+        return None
+    if args is None:
+        args = {}
+    if not isinstance(args, dict):
+        return f"{name}: arguments must be an object"
+    schema = spec["parameters"]
+    props = schema.get("properties", {})
+    for key in schema.get("required", []):
+        if key not in args and key != "why":   # 'why' is for the timeline only, never for decisions
+            return f"{name}: missing required argument '{key}'"
+    for key, val in args.items():
+        if key == "why":
+            continue
+        if key not in props:
+            return f"{name}: unknown argument '{key}'"
+        p = props[key]
+        check = _TYPES.get(p.get("type"))
+        if check and not check(val):
+            return f"{name}: argument '{key}' must be of type {p['type']}, got {type(val).__name__}"
+        if "enum" in p and val not in p["enum"]:
+            return f"{name}: argument '{key}' must be one of {p['enum']}, got {val!r}"
+        if "minimum" in p and type(val) in (int, float) and val < p["minimum"]:
+            return f"{name}: argument '{key}' must be >= {p['minimum']}"
+        if "maximum" in p and type(val) in (int, float) and val > p["maximum"]:
+            return f"{name}: argument '{key}' must be <= {p['maximum']}"
+        item_check = _TYPES.get((p.get("items") or {}).get("type"))
+        if item_check and isinstance(val, list) and not all(item_check(x) for x in val):
+            return f"{name}: every item of '{key}' must be of type {p['items']['type']}"
+    return None
 
 
 def llm_tool_specs():
@@ -99,6 +183,7 @@ class Toolbox:
         self.r = redis_client
         self.monitor = monitor
         self.log_since_ts = None  # set per incident so old incidents' log lines are not shown
+        self.head_obs = None      # R4 evidence: {"job_id", "since", "worker_restarts"} for the current queue head
 
     # ------------------------------------------------------------------ helpers
     def _ro_conn(self):
@@ -121,6 +206,32 @@ class Toolbox:
     def queue_head(self):
         raw = self.r.lindex("jobs", -1)
         return (json.loads(raw), raw) if raw else (None, None)
+
+    def _worker_restarts(self):
+        try:
+            return int(self.infra.status().get("worker", {}).get("restarts"))
+        except Exception:  # noqa: BLE001
+            return None
+
+    def observe_head(self, job=None):
+        """Record which job is at the head now. Keeps the first time it was seen there while it stays the head."""
+        if job is None:
+            job, _ = self.queue_head()
+        jid = job["job_id"] if job else None
+        if not self.head_obs or self.head_obs["job_id"] != jid:
+            self.head_obs = {"job_id": jid, "since": time.time(), "worker_restarts": self._worker_restarts()}
+        return self.head_obs
+
+    def head_stuck(self):
+        """(head_job, seconds_at_head, worker_restarts_since, stuck?) from fresh state plus earlier observations."""
+        job, _ = self.queue_head()
+        if not job:
+            return None, 0.0, 0, False
+        obs = self.observe_head(job)
+        age = time.time() - obs["since"]
+        now_r, then_r = self._worker_restarts(), obs["worker_restarts"]
+        restarts = (now_r - then_r) if (now_r is not None and then_r is not None) else 0
+        return job, age, restarts, (age >= S.STUCK_HEAD_S or restarts > 0)
 
     # ------------------------------------------------------------------ read tools
     def get_status(self):
@@ -149,12 +260,18 @@ class Toolbox:
             return {"error": "unknown service"}
         lines = max(5, min(int(lines or 40), 80))
         text = self.infra.logs(service, tail=lines, since=self.log_since_ts)
+        if not text.strip() and self.log_since_ts:
+            older = self.infra.logs(service, tail=lines)
+            if older.strip():
+                return {"service": service, "note": "no log lines since the incident started; these are older than incident start",
+                        "logs": ("[older than incident start]\n" + older)[-5000:]}
         return {"service": service, "logs": text[-5000:]}
 
     def queue_inspect(self):
         depth = self.r.llen("jobs")
         oldest = [json.loads(x) for x in self.r.lrange("jobs", -3, -1)][::-1]
         dead = [json.loads(x) for x in self.r.lrange("jobs:dead", 0, 4)]
+        self.observe_head(oldest[0] if oldest else None)
         return {"depth": depth, "head_job": oldest[0] if oldest else None,
                 "next_jobs": oldest[1:], "dead_letter_depth": self.r.llen("jobs:dead"), "dead_letter": dead}
 
@@ -219,6 +336,10 @@ class Toolbox:
         for raw in self.r.lrange("jobs:dead", 0, -1):
             job = json.loads(raw)
             if job["job_id"] == job_id:
+                # re-check right before acting: the approval wait may have taken minutes (R6, no duplicates)
+                n = self._rows("SELECT count(*) AS n FROM tickets WHERE order_id = %s", (int(job["order_id"]),))
+                if n and int(n[0]["n"]) > 0:
+                    return {"ok": False, "error": f"order {job['order_id']} already has a ticket; not replayed (no duplicates)"}
                 self.r.lrem("jobs:dead", 1, raw)
                 self.r.lpush("jobs", raw)
                 return {"ok": True, "note": f"job {job_id} put back on the queue"}

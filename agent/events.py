@@ -14,10 +14,10 @@ class EventLog:
         if path:
             os.makedirs(os.path.dirname(path), exist_ok=True)
 
-    def emit(self, type_, title, detail=None, incident=None):
+    def emit(self, type_, title, detail=None, incident=None, **extra):
         with self._lock:
             ev = {"id": self._next, "ts": time.time(), "type": type_, "title": title,
-                  "detail": detail, "incident": incident}
+                  "detail": detail, "incident": incident, **extra}
             self._next += 1
             self._events.append(ev)
             if self.path:
