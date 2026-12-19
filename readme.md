@@ -14,15 +14,15 @@ padne par operator ko incident report ke saath bulata hai. Sab kuch ek laptop pa
 
 ## 1. Requirements
 - Docker Desktop (Windows: WSL2 backend on) + `docker compose`
-- Ek Gemini API key
+- Ek Gemini API key: **Google AI Studio (https://aistudio.google.com/apikey) se free key milti hai**
 - Kuch install nahi karna Python/Node ka, sab containers mein hai
 
 ## 2. Setup (5 minute)
 ```bash
 cd selfheal
-# 1) .env kholo aur apni Gemini API key daalo
-#    LLM_PROVIDER=gemini  GEMINI_API_KEY=...
-#    LLM_MODEL=gemini-3.5-flash-lite  # optional; leave empty for the default
+# 1) .env.example ko .env copy karo aur Google AI Studio wali free key daalo
+#    GEMINI_API_KEY=...
+#    GEMINI_MODEL=gemini-2.5-flash   # default
 # 2) chalao
 docker compose up --build
 ```
@@ -33,6 +33,7 @@ Pehli baar 3-5 minute lagte hain (images build). Phir:
 | http://localhost:8501 | **Control Room dashboard** (judges yahi dekhenge) |
 | http://localhost:8000 | Nakli ticketing site (khud book karke dekho) |
 | http://localhost:8100/docs | Agent API |
+| http://localhost:8200 | **Chaos Console** (faults inject karne ka alag tool) |
 | http://localhost:8200/docs | Chaos API |
 
 Band karne ke liye `Ctrl+C`, fir `docker compose down`.
@@ -40,9 +41,14 @@ Band karne ke liye `Ctrl+C`, fir `docker compose down`.
 **Bina API key ke wiring test:** `.env` mein `LLM_PROVIDER=mock`. Ye sirf rule-based test double hai
 (AI nahi). Demo ke liye kabhi mat use karo.
 
+**Control Room vs Chaos Console:** Control Room (port 8501) sirf observe aur respond karta hai; usme fault
+daalne ke buttons nahi hain. Chaos Console (port 8200) alag "adversary" tool hai jisse faults inject hote hain
+(ya haath se `docker pause tn-provider` jaise commands). Purane dashboard buttons wapas chahiye to dashboard ko
+`SHOW_CHAOS=1` do.
+
 ## 3. Pehli baar kya dikhna chahiye
 1. Dashboard par **Customer journey: OK** (hara) aur teeno containers `running`.
-2. Left side **💥 poison_order** dabao.
+2. Chaos Console (http://localhost:8200) par **💥 poison_order** dabao.
 3. 15-30 second mein journey **FAILING** (laal), jabki `shop` abhi bhi `running` hai. Yahi "silent failure" hai.
 4. Right side par agent ki reasoning live aati hai, phir fix, phir "Verifier says ...", phir neeche **Incident report**.
 5. **♻️ Reset everything** se sab wapas clean.
@@ -93,7 +99,8 @@ tests/      e2e_local.py (developer test, Docker ki zarurat nahi)
 ## 9. Troubleshooting
 - **`env file .env not found`**: `.env.example` ko `.env` naam se copy karo.
 - **Dashboard par "Cannot reach the agent API"**: `docker compose logs agent` dekho. Aksar API key ya Docker socket ka issue.
-- **Incident turant "LLM error" se escalate**: key galat/khaali hai ya `LLM_MODEL` aisa hai jo aapki key use nahi kar sakti.
+- **Incident turant "LLM error" se escalate**: key galat/khaali hai, free quota khatam (429; agent 20s baad ek baar retry karta hai),
+  ya `GEMINI_MODEL` aisa hai jo aapki key use nahi kar sakti.
 - **Windows par agent/chaos "docker socket" error**: Docker Desktop mein WSL2 backend on ho, aur Settings → Advanced mein
   "Allow the default Docker socket to be used" on karo.
 - **Port already in use** (8000/8100/8200/8501): `docker-compose.yml` mein left number badlo.

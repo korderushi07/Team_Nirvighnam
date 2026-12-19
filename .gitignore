@@ -2,3 +2,8 @@
 __pycache__/
 state/*
 !state/.gitkeep
+# Config versions written at runtime (bad_deploy / rollback). The seed files stay tracked:
+# config/worker.json, config/deploys.jsonl, config/history/worker.v1.json
+config/history/*
+!config/history/worker.v1.json
+config/*.tmp

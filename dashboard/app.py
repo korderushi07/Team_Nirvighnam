@@ -101,19 +101,23 @@ with left:
 
     health()
 
-    st.subheader("Break something")
-    st.caption("Faults are injected from outside the app, the same way real failures happen.")
-    ok, faults = call("GET", CHAOS, "/faults")
-    if ok:
-        for name, desc in faults.items():
-            if st.button(f"💥 {name}", use_container_width=True, help=desc, key=f"f_{name}"):
-                okk, res = call("POST", CHAOS, f"/inject/{name}", timeout=20)
-                st.toast("Fault injected" if okk else f"Failed: {res}")
-        if st.button("🎲 Random fault (blind)", use_container_width=True, type="primary"):
-            okk, res = call("POST", CHAOS, "/inject/random", timeout=20)
-            st.toast("A fault was injected. Which one? Let the agent find out." if okk else f"Failed: {res}")
+    if os.environ.get("SHOW_CHAOS") == "1":
+        st.subheader("Break something")
+        st.caption("Faults are injected from outside the app, the same way real failures happen.")
+        ok, faults = call("GET", CHAOS, "/faults")
+        if ok:
+            for name, desc in faults.items():
+                if st.button(f"💥 {name}", use_container_width=True, help=desc, key=f"f_{name}"):
+                    okk, res = call("POST", CHAOS, f"/inject/{name}", timeout=20)
+                    st.toast("Fault injected" if okk else f"Failed: {res}")
+            if st.button("🎲 Random fault (blind)", use_container_width=True, type="primary"):
+                okk, res = call("POST", CHAOS, "/inject/random", timeout=20)
+                st.toast("A fault was injected. Which one? Let the agent find out." if okk else f"Failed: {res}")
+        else:
+            st.warning("Chaos service unreachable")
     else:
-        st.warning("Chaos service unreachable")
+        st.caption("Failures are injected from a separate tool (Chaos Console, port 8200) or by hand with "
+                   "docker commands. This screen only observes and responds.")
 
     with st.expander("🛡️ Safety rules the agent cannot bypass"):
         for k, v in state0["policy_rules"].items():
@@ -146,7 +150,8 @@ with right:
                 else:
                     box.markdown(f"`{hhmmss(e['ts'])}` {icon} **{e['title']}**")
         else:
-            box.caption("Waiting for something to happen. Break something on the left.")
+            box.caption("Waiting for something to happen. Inject a failure from the Chaos Console "
+                        "(http://localhost:8200) or by hand with docker commands.")
 
     timeline()
 

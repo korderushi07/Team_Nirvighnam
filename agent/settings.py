@@ -27,6 +27,8 @@ MAX_STEPS = int(E("MAX_STEPS", "18"))                # LLM turns per incident
 MAX_ACTIONS = int(E("MAX_ACTIONS", "3"))             # state-changing actions per incident
 APPROVAL_TIMEOUT_S = float(E("APPROVAL_TIMEOUT_S", "180"))
 
-LLM_PROVIDER = E("LLM_PROVIDER", "gemini")           # gemini | mock
-LLM_MODEL = E("LLM_MODEL", "")
-GEMINI_API_KEY = E("GEMINI_API_KEY", "")
+LLM_PROVIDER = E("LLM_PROVIDER", "gemini")           # gemini | mock (mock = offline test double)
+GEMINI_API_KEY = E("GEMINI_API_KEY", "").strip()
+if GEMINI_API_KEY == "REPLACE_ME":                   # untouched placeholder from .env.example = no key
+    GEMINI_API_KEY = ""
+GEMINI_MODEL = E("GEMINI_MODEL", "") or "gemini-2.5-flash"

@@ -113,6 +113,7 @@ services:
       CHAOS_URL: http://chaos:8200
       SHOP_PUBLIC_URL: http://localhost:8000
       DISPLAY_TZ: ${DISPLAY_TZ:-Asia/Kolkata}
+      SHOW_CHAOS: ${SHOW_CHAOS:-0}   # 1 = show the old "Break something" buttons in the dashboard
     ports:
       - "8501:8501"
     depends_on:

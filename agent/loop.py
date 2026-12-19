@@ -92,8 +92,11 @@ class Healer:
                 except Exception as e:  # noqa: BLE001
                     self.events.emit("system", f"LLM error: {str(e)[:200]}", None, inc["id"])
                     self._finish(inc, "escalated", {"root_cause": "unknown (agent could not reach its LLM)",
-                                                    "summary": f"LLM call failed: {str(e)[:200]}",
-                                                    "next_steps_for_operator": "Check the API key / network, then press Re-investigate."})
+                                                    "summary": f"The LLM ({S.GEMINI_MODEL}) was unreachable, so the agent "
+                                                               f"could not investigate. Reason: {str(e)[:300]}",
+                                                    "next_steps_for_operator": "Check GEMINI_API_KEY / GEMINI_MODEL in .env, "
+                                                                               "network access and your Google AI Studio quota, "
+                                                                               "then press Re-investigate."})
                     return
                 if resp["text"]:
                     self.events.emit("thought", resp["text"], None, inc["id"])
@@ -240,7 +243,7 @@ class Healer:
     def state(self):
         return {
             "mode": self.mode, "busy": self.busy, "suppressed": self.suppressed,
-            "llm": f"{S.LLM_PROVIDER}:{S.LLM_MODEL or 'default'}",
+            "llm": S.GEMINI_MODEL if S.LLM_PROVIDER.lower() == "gemini" else S.LLM_PROVIDER,
             "incident": self._inc_summary(self.incidents[-1] if self.incidents else None),
             "canary": self.monitor.recent(20),
             "consecutive_failures": self.monitor.consecutive_failures(),
