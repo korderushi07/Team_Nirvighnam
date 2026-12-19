@@ -206,12 +206,7 @@ export const projectApi = {
       method: 'POST',
     }),
   state: (id: string) =>
-    projectRequest<{
-      project: import('../types/api').ManagedProject
-      health: import('../types/api').ProjectHealth | null
-      health_history: import('../types/api').ProjectHealth[]
-      incidents: import('../types/api').ProjectIncident[]
-    }>(id, '/state'),
+    projectRequest<import('../types/api').ManagedStateResponse>(id, '/state'),
   permissions: (
     id: string,
     body: {

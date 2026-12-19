@@ -283,3 +283,11 @@ export type ProjectCreateResponse = {
   project: ManagedProject
   project_token: string
 }
+
+/** GET /projects/{id}/state */
+export type ManagedStateResponse = {
+  project: ManagedProject
+  health: ProjectHealth | null
+  health_history: ProjectHealth[]
+  incidents: ProjectIncident[]
+}

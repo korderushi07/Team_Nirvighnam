@@ -1,17 +1,20 @@
 /* Clean, minimal product UI. Everything is scoped under .nv so it cannot leak into the legacy pages. */
 
 .nv {
-  --bg: #000;
-  --bg-2: #0a0a0a;
-  --card: #0a0a0a;
-  --hover: #151515;
-  --line: #222;
-  --line-2: #333;
-  --text: #ededed;
-  --text-2: #a1a1a1;
-  --text-3: #6f6f6f;
+  --bg: #0a0a0a;
+  --bg-2: #0e0e0e;
+  --card: #111;
+  --hover: #181818;
+  --line: #242424;
+  --line-2: #3a3a3a;
+  --text: #f5f5f5;
+  --text-2: #a3a3a3;
+  --text-3: #888;
   --inv: #ededed;
   --on-inv: #000;
+  --brand: #f5f5f5;
+  --brand-strong: var(--brand);
+  --brand-soft: rgba(255, 255, 255, 0.1);
   --ok: #3ecf8e;
   --bad: #f2555a;
   --warn: #f5a524;
@@ -20,7 +23,7 @@
   --bad-bg: rgba(242, 85, 90, 0.1);
   --warn-bg: rgba(245, 165, 36, 0.1);
   --info-bg: rgba(82, 168, 255, 0.1);
-  --shadow: 0 0 0 1px var(--line), 0 12px 40px rgba(0, 0, 0, 0.5);
+  --shadow: 0 0 0 1px var(--line);
   --sans:
     Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
   --mono:
@@ -39,13 +42,16 @@
   --bg-2: #fafafa;
   --card: #fff;
   --hover: #f4f4f4;
-  --line: #eaeaea;
-  --line-2: #d4d4d4;
+  --line: #e5e5e5;
+  --line-2: #a3a3a3;
   --text: #171717;
   --text-2: #666;
-  --text-3: #8f8f8f;
+  --text-3: #737373;
   --inv: #171717;
   --on-inv: #fff;
+  --brand: #171717;
+  --brand-strong: #000;
+  --brand-soft: rgba(0, 0, 0, 0.06);
   --ok: #0f9d58;
   --bad: #dc2626;
   --warn: #c77700;
@@ -54,7 +60,7 @@
   --bad-bg: rgba(220, 38, 38, 0.07);
   --warn-bg: rgba(199, 119, 0, 0.08);
   --info-bg: rgba(0, 112, 243, 0.07);
-  --shadow: 0 0 0 1px var(--line), 0 12px 40px rgba(0, 0, 0, 0.08);
+  --shadow: 0 0 0 1px var(--line);
 }
 .nv *,
 .nv *::before,
@@ -125,12 +131,12 @@
   white-space: nowrap;
 }
 .nv :focus-visible {
-  outline: 2px solid var(--info);
+  outline: 2px solid var(--brand);
   outline-offset: 2px;
   border-radius: 6px;
 }
 .nv ::selection {
-  background: var(--info-bg);
+  background: var(--brand-soft);
 }
 
 /* ------------------------------------------------------------------ layout */
@@ -177,7 +183,7 @@
 }
 .nv .nv-tabs a.active {
   color: var(--text);
-  border-color: var(--text);
+  border-color: var(--brand);
 }
 .nv .nv-page {
   padding-top: 36px;
@@ -233,19 +239,14 @@
   font-weight: 600;
   letter-spacing: -0.01em;
 }
-.nv .logo-mark {
-  width: 22px;
-  height: 22px;
-  border-radius: 6px;
-  background: var(--inv);
-  display: grid;
-  place-items: center;
+.nv .nv-logo-image {
+  display: block;
+  width: 32px;
+  height: 24px;
+  object-fit: contain;
 }
-.nv .logo-mark i {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--on-inv);
+.nv[data-theme='light'] .nv-logo-image {
+  filter: brightness(0);
 }
 .nv .crumb {
   display: inline-flex;
@@ -277,9 +278,10 @@
   color: var(--text);
 }
 .nv .avatar {
-  border-radius: 50%;
-  background: linear-gradient(135deg, #4e58f9, #aaa0e8);
-  color: #fff;
+  border: 1px solid var(--line-2);
+  border-radius: 7px;
+  background: var(--hover);
+  color: var(--text);
   font-weight: 600;
   font-size: 12px;
 }
@@ -327,7 +329,7 @@
   gap: 7px;
   height: 36px;
   padding: 0 14px;
-  border-radius: 8px;
+  border-radius: 6px;
   font-size: 13.5px;
   font-weight: 500;
   white-space: nowrap;
@@ -468,7 +470,7 @@
   height: 40px;
   width: 100%;
   padding: 0 12px;
-  border-radius: 8px;
+  border-radius: 6px;
   border: 1px solid var(--line-2);
   background: var(--bg);
   color: var(--text);
@@ -583,7 +585,7 @@
 /* ------------------------------------------------------------------ cards */
 .nv .card {
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: 8px;
   background: var(--card);
   overflow: hidden;
 }
@@ -1050,11 +1052,11 @@
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: 28px;
-  min-height: 148px;
-  padding: 18px;
+  gap: 20px;
+  min-height: 136px;
+  padding: 16px;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: 8px;
   background: var(--card);
   transition:
     border-color 0.16s,
@@ -1064,7 +1066,6 @@
 .nv .project-card:hover {
   border-color: var(--line-2);
   background: var(--hover);
-  transform: translateY(-2px);
 }
 .nv .project-top {
   display: flex;

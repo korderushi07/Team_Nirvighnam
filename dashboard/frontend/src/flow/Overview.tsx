@@ -52,7 +52,7 @@ export function ModeSwitch({ state }: { state: AgentState | undefined }) {
   )
 }
 
-function StatusCard({ state }: { state: AgentState | undefined }) {
+export function StatusCard({ state }: { state: AgentState | undefined }) {
   const { backend } = useProjectContext()
   const health = healthOf(state, backend.healthyText)
   const canary = state?.canary ?? []
@@ -100,7 +100,7 @@ function StatusCard({ state }: { state: AgentState | undefined }) {
   )
 }
 
-function ServicesCard({ state }: { state: AgentState | undefined }) {
+export function ServicesCard({ state }: { state: AgentState | undefined }) {
   const containers = state?.containers
   const list =
     containers && !('error' in containers) ? Object.entries(containers) : []
@@ -132,7 +132,7 @@ function ServicesCard({ state }: { state: AgentState | undefined }) {
   )
 }
 
-function IncidentCard({ state }: { state: AgentState | undefined }) {
+export function IncidentCard({ state }: { state: AgentState | undefined }) {
   const { events, project, backend } = useProjectContext()
   const incident = state?.incident ?? null
   const detail = backend.useIncidentDetail(
@@ -218,6 +218,36 @@ function IncidentCard({ state }: { state: AgentState | undefined }) {
           </Link>
         </div>
       </div>
+    </div>
+  )
+}
+
+/** Mode switch + "Investigate now" for the TicketNest healer. */
+export function LegacyToolbar() {
+  const { state, toast, backend } = useProjectContext()
+  const investigate = useMutation({
+    mutationFn: backend.investigate,
+    onSuccess: backend.refresh,
+  })
+  return (
+    <div className="toolbar">
+      <div className="toolbar-l">
+        <span className="dim">Agent</span>
+        <ModeSwitch state={state} />
+      </div>
+      <span className="grow" />
+      <button
+        className="btn sm primary"
+        disabled={investigate.isPending || state?.busy}
+        onClick={() =>
+          investigate.mutate(undefined, {
+            onSuccess: () => toast('Investigation started'),
+            onError: () => toast('Could not start an investigation'),
+          })
+        }
+      >
+        {state?.busy ? 'Investigating…' : 'Investigate now'}
+      </button>
     </div>
   )
 }

@@ -1,133 +1,215 @@
+import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { useQuery } from '@tanstack/react-query'
-import { projectApi } from '../lib/api'
-import { useAgentState } from '../hooks/useAgent'
-import type { ManagedProjectSummary } from '../types/api'
-import { useServiceLinks } from './config'
-import { healthOf } from './incident'
-import { useProjects } from './store'
-import { Badge, Dot, Frame, Icon } from './ui'
+import { Ago, EmptyState, ErrorState, LoadingState, Pill, SearchInput, TabBar } from './kit'
+import { Frame } from './shell'
+import { Icon } from './ui'
+import { useWorkspace, type WorkspaceProject } from './workspace'
 
-function host(url: string): string {
+type Filter = 'all' | 'healthy' | 'attention' | 'setup'
+const VIEW_KEY = 'nv.projects.view'
+
+function needsAttention(p: WorkspaceProject) {
+  return p.setupDone && (p.tone === 'bad' || p.tone === 'warn' || p.pendingApprovals > 0)
+}
+
+function target(p: WorkspaceProject) {
+  return p.setupDone ? `/p/${p.id}` : `/p/${p.id}/setup`
+}
+
+function hostOf(url: string) {
   try {
     return new URL(url).host
   } catch {
-    return url
+    return url || 'no URL'
   }
 }
 
-export function Projects() {
-  const cachedProjects = useProjects().filter(
-    (project) => !project.backendManaged,
+function ProjectCard({ p }: { p: WorkspaceProject }) {
+  return (
+    <Link to={target(p)} className="pcard">
+      <div className="pcard-top">
+        <span className="project-icon">{p.name.charAt(0).toUpperCase()}</span>
+        <div className="pcard-id">
+          <b className="trunc">{p.name}</b>
+          <span className="mono dim trunc">{hostOf(p.url)}</span>
+        </div>
+        <Pill tone={p.tone} live={p.tone === 'warn' && p.setupDone}>
+          {p.status}
+        </Pill>
+      </div>
+      <div className="pcard-stats">
+        <div>
+          <span className="dim">Services</span>
+          <b>{p.services == null ? '–' : `${p.healthyServices}/${p.services}`}</b>
+        </div>
+        <div>
+          <span className="dim">Active incidents</span>
+          <b className={p.activeIncidents ? 'warn' : ''}>{p.activeIncidents ?? '–'}</b>
+        </div>
+        <div>
+          <span className="dim">Mode</span>
+          <b>{p.mode ?? '–'}</b>
+        </div>
+      </div>
+      <div className="pcard-foot">
+        <span className="dim">{p.environment}</span>
+        <span className="grow" />
+        <span className="dim small">
+          {p.lastActivity ? (
+            <>
+              Active <Ago ts={p.lastActivity} />
+            </>
+          ) : p.setupDone ? (
+            'No activity yet'
+          ) : (
+            'Continue setup →'
+          )}
+        </span>
+      </div>
+      {p.error ? <div className="pcard-err bad-t small">{p.error}</div> : null}
+    </Link>
   )
-  const managed = useQuery({
-    queryKey: ['managed-projects'],
-    queryFn: projectApi.list,
-    refetchInterval: 10000,
+}
+
+function ProjectRow({ p }: { p: WorkspaceProject }) {
+  return (
+    <Link to={target(p)} className="prow">
+      <span className="project-icon sm">{p.name.charAt(0).toUpperCase()}</span>
+      <span className="prow-id">
+        <b className="trunc">{p.name}</b>
+        <span className="mono dim trunc">{hostOf(p.url)}</span>
+      </span>
+      <Pill tone={p.tone}>{p.status}</Pill>
+      <span className="hide-sm dim">{p.environment}</span>
+      <span className="mono hide-sm">{p.services == null ? '–' : `${p.healthyServices}/${p.services} svc`}</span>
+      <span className={`mono ${p.activeIncidents ? 'warn' : 'dim'}`}>{p.activeIncidents ?? '–'} active</span>
+      <span className="hide-sm">
+        <Ago ts={p.lastActivity} fallback="–" />
+      </span>
+      <Icon.ChevronRight size={14} />
+    </Link>
+  )
+}
+
+export function Projects() {
+  const { projects, loading, registryError } = useWorkspace()
+  const [query, setQuery] = useState('')
+  const [filter, setFilter] = useState<Filter>('all')
+  const [layout, setLayout] = useState<'grid' | 'list'>(() => {
+    try {
+      return localStorage.getItem(VIEW_KEY) === 'list' ? 'list' : 'grid'
+    } catch {
+      return 'grid'
+    }
   })
-  const state = useAgentState()
-  const links = useServiceLinks()
-  const health = healthOf(state.data)
-  const offline = state.isError
-  const projects = [
-    ...cachedProjects.map((project) => ({
-      project,
-      backend: null as ManagedProjectSummary | null,
-    })),
-    ...(managed.data ?? [])
-      .filter((project) => project.project_type !== 'ticketnest_legacy')
-      .map((project) => ({
-        project: {
-          id: project.project_id,
-          name: project.project_name,
-          url: 'http://localhost:3000',
-          mode: project.mode,
-          setupDone:
-            project.monitoring_status === 'monitoring' ||
-            project.monitoring_status === 'degraded',
-          created: project.created_at * 1000,
-          backendManaged: true,
-        },
-        backend: project,
-      })),
-  ]
+  const changeLayout = (next: 'grid' | 'list') => {
+    setLayout(next)
+    try {
+      localStorage.setItem(VIEW_KEY, next)
+    } catch {
+      /* ignore */
+    }
+  }
+
+  const healthy = projects.filter((p) => p.setupDone && p.tone === 'ok').length
+  const attention = projects.filter(needsAttention).length
+  const setup = projects.filter((p) => !p.setupDone).length
+  const q = query.trim().toLowerCase()
+  const list = projects
+    .filter((p) =>
+      filter === 'healthy'
+        ? p.setupDone && p.tone === 'ok'
+        : filter === 'attention'
+          ? needsAttention(p)
+          : filter === 'setup'
+            ? !p.setupDone
+            : true,
+    )
+    .filter((p) => !q || `${p.name} ${p.url} ${p.repository ?? ''} ${p.status}`.toLowerCase().includes(q))
 
   return (
-    <Frame crumbs={[{ label: 'Projects' }]}>
-      <div className="page-head">
-        <h1>Projects</h1>
-        <Link to="/new" className="btn primary">
-          <Icon.Plus /> New project
-        </Link>
-      </div>
-
-      {managed.isError ? (
-        <div className="callout bad" role="alert">
-          Backend project registry is unavailable: {managed.error.message}
+    <Frame crumbs={[{ label: 'Projects' }]} className="projects-workspace">
+      <div className="page projects-page">
+        <div className="projects-heading">
+          <div>
+            <h1>All projects</h1>
+            <p className="dim">Every service Nirvighnam watches in this workspace.</p>
+          </div>
+          <Link to="/new" className="btn primary">
+            <Icon.Plus /> Create project
+          </Link>
         </div>
-      ) : null}
-      {managed.isLoading ? (
-        <div className="card pad">Loading registered projects…</div>
-      ) : null}
-      <div className="cards">
-        {projects.map(({ project, backend }) => {
-          const target = project.setupDone
-            ? `/p/${project.id}`
-            : `/p/${project.id}/setup`
-          return (
-            <Link to={target} className="project-card" key={project.id}>
-              <div className="project-top">
-                <span className="project-icon">
-                  {project.name.charAt(0).toUpperCase()}
-                </span>
-                <div className="project-meta">
-                  <b>{project.name}</b>
-                  <span className="dim">
-                    {host(project.url || links.shop_url)}
-                  </span>
-                </div>
-              </div>
-              <div className="project-foot">
-                {backend?.breaker_tripped ? (
-                  <Badge tone="bad">Restarts paused</Badge>
-                ) : backend ? (
-                  <Badge
-                    tone={
-                      backend.monitoring_status === 'monitoring'
-                        ? 'ok'
-                        : backend.connection_status === 'connected'
-                          ? 'warn'
-                          : 'bad'
-                    }
-                  >
-                    {backend.monitoring_status === 'monitoring'
-                      ? 'Monitoring'
-                      : backend.connection_status === 'connected'
-                        ? 'Setup required'
-                        : backend.connection_status}
-                  </Badge>
-                ) : !project.setupDone ? (
-                  <Badge tone="warn">Setup required</Badge>
-                ) : offline ? (
-                  <Badge tone="bad">Agent offline</Badge>
-                ) : (
-                  <Badge tone={health.tone}>
-                    <Dot tone={health.tone} live={health.tone === 'warn'} />
-                    {health.label}
-                  </Badge>
-                )}
-                <span className="dim go">
-                  {project.setupDone ? 'Open' : 'Continue'}{' '}
-                  <Icon.Arrow size={14} />
-                </span>
-              </div>
-            </Link>
-          )
-        })}
-        <Link to="/new" className="project-card add">
-          <Icon.Plus size={20} />
-          <span>New project</span>
-        </Link>
+
+        {registryError ? <ErrorState title="Project registry unavailable" message={registryError} /> : null}
+
+        <div className="projects-toolbar">
+          <SearchInput value={query} onChange={setQuery} placeholder="Search projects" />
+          <span className="grow" />
+          <div className="seg" role="group" aria-label="Layout">
+            <button className={layout === 'grid' ? 'on' : ''} onClick={() => changeLayout('grid')} aria-label="Grid view" title="Grid view">
+              <Icon.Grid size={15} />
+            </button>
+            <button className={layout === 'list' ? 'on' : ''} onClick={() => changeLayout('list')} aria-label="List view" title="List view">
+              <Icon.List size={15} />
+            </button>
+          </div>
+        </div>
+
+        <section className="projects-primary" aria-label="Projects">
+          <div className="projects-primary-head">
+            <div className="projects-primary-title">
+              <h2>Projects</h2>
+              <span>{list.length}</span>
+            </div>
+            <TabBar
+              label="Filter projects"
+              value={filter}
+              onChange={setFilter}
+              items={[
+                { id: 'all', label: 'All', count: projects.length },
+                { id: 'healthy', label: 'Healthy', count: healthy },
+                { id: 'attention', label: 'Attention', count: attention },
+                { id: 'setup', label: 'Setup', count: setup },
+              ]}
+            />
+          </div>
+
+          {loading && !projects.length ? <LoadingState label="Loading projects…" /> : null}
+
+          {list.length === 0 && !loading ? (
+            <div className="panel">
+              <EmptyState
+                icon={<Icon.Folder size={18} />}
+                title={projects.length ? 'No projects match' : 'No projects yet'}
+                action={
+                  projects.length ? (
+                    <button className="btn sm" onClick={() => { setQuery(''); setFilter('all') }}>
+                      Clear filters
+                    </button>
+                  ) : (
+                    <Link to="/new" className="btn sm primary">
+                      <Icon.Plus size={14} /> Add project
+                    </Link>
+                  )
+                }
+              >
+                {projects.length ? 'Try a different filter or search.' : 'Register a Docker Compose service to start monitoring it.'}
+              </EmptyState>
+            </div>
+          ) : layout === 'grid' ? (
+            <div className="pgrid">
+              {list.map((p) => (
+                <ProjectCard p={p} key={p.id} />
+              ))}
+            </div>
+          ) : (
+            <div className="panel plist">
+              {list.map((p) => (
+                <ProjectRow p={p} key={p.id} />
+              ))}
+            </div>
+          )}
+        </section>
       </div>
     </Frame>
   )

@@ -53,7 +53,7 @@ function Brand() {
   return (
     <span className="brand">
       <span className="brand-mark" aria-hidden="true">
-        <i />
+        <img src="/nirvighnam-mark.png" alt="" />
       </span>
       <span>Self-Healing</span>
     </span>

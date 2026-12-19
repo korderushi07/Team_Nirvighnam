@@ -8,8 +8,9 @@ import type { AgentMode, AgentState } from '../types/api'
 import { useServiceLinks } from './config'
 import type { Tone } from './incident'
 import { updateProject, useProject } from './store'
-import { Frame, Icon, Spinner } from './ui'
-import { ManagedProjectSetup } from './ManagedProject'
+import { Icon, Spinner } from './ui'
+import { Frame } from './shell'
+import { ManagedProjectSetup } from './NewProject'
 
 type CheckState = 'pending' | 'ok' | 'warn' | 'fail'
 type Check = { id: string; title: string; state: CheckState; detail: string }

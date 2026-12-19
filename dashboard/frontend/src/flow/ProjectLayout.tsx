@@ -1,21 +1,77 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
+import type { ReactNode } from 'react'
 import {
-  NavLink,
   Navigate,
   Outlet,
+  useLocation,
   useOutletContext,
   useParams,
 } from 'react-router-dom'
-import { useQuery } from '@tanstack/react-query'
-import { projectApi } from '../lib/api'
-import { useAgentIncidents, useAgentState } from '../hooks/useAgent'
+import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
+import { agentApi, projectApi } from '../lib/api'
+import {
+  agentKeys,
+  useAgentIncident,
+  useAgentIncidents,
+  useAgentState,
+} from '../hooks/useAgent'
 import { useEventStream } from '../hooks/useEventStream'
-import type { AgentEvent, AgentState, IncidentSummary } from '../types/api'
+import type {
+  AgentEvent,
+  AgentMode,
+  AgentState,
+  IncidentDetail,
+  IncidentSummary,
+  ManagedStateResponse,
+} from '../types/api'
 import { useServiceLinks } from './config'
-import { healthOf } from './incident'
+import { cut, healthOf } from './incident'
+import { Ago, ErrorState, LoadingState, Pill } from './kit'
+import { CheckError } from './ManagedProject'
+import {
+  buildActivity,
+  legacyChecks,
+  legacyIncident,
+  legacyServices,
+  managedActivity,
+  managedChecks,
+  managedHealth,
+  managedIncident,
+  managedServices,
+  type CheckPoint,
+  type ProjectView,
+} from './model'
+import { Frame, PROJECT_PAGES, type Crumb } from './shell'
 import { useProject, type Project } from './store'
-import { Badge, Dot, Frame, Icon } from './ui'
-import { ManagedProjectLayout } from './ManagedProject'
+import { Icon } from './ui'
+import { managedStateKey } from './workspace'
+
+/* ------------------------------------------------------------------ contexts */
+
+/** Operations of the TicketNest healer, used by the shared incident widgets. */
+export type LegacyBackend = {
+  setMode: (mode: AgentMode) => Promise<unknown>
+  refresh: () => void
+  healthyText: string
+  metrics: Array<{ label: string; value: ReactNode; tone?: string }>
+  useIncidentDetail: (
+    id: string,
+    enabled?: boolean,
+  ) => IncidentDetail | undefined
+  investigate: () => Promise<unknown>
+  approve: (id: string, decision: 'approve' | 'deny') => Promise<unknown>
+  continueStep: () => Promise<unknown>
+  replay: (
+    incidentId: string,
+    jobId: string,
+    decision: 'approve' | 'deny',
+  ) => Promise<unknown>
+  sidePanel?: ReactNode
+  settingsPanel?: ReactNode
+  supportsLocalEdit: boolean
+  supportsStepThrough: boolean
+  supportsTestEnvironment: boolean
+}
 
 export type ProjectContext = {
   project: Project
@@ -25,18 +81,210 @@ export type ProjectContext = {
   resetEvents: () => void
   incidents: IncidentSummary[]
   toast: (message: string) => void
+  backend: LegacyBackend
 }
 
-export function useProjectContext() {
-  return useOutletContext<ProjectContext>()
+export type ProjectActions = {
+  investigate: () => Promise<unknown>
+  approve: (
+    approvalId: string,
+    decision: 'approve' | 'deny',
+  ) => Promise<unknown>
+  check: (() => Promise<unknown>) | null
+  setMode: ((mode: AgentMode) => Promise<unknown>) | null
+  refresh: () => void
 }
 
-const TABS = [
-  ['', 'Overview'],
-  ['incidents', 'Incidents'],
-  ['activity', 'Activity'],
-  ['settings', 'Settings'],
-] as const
+export type ShellContext = {
+  view: ProjectView
+  actions: ProjectActions
+  toast: (message: string) => void
+  legacy: ProjectContext | null
+  managed: ManagedStateResponse | null
+}
+
+export function useShell() {
+  return useOutletContext<ShellContext>()
+}
+
+/** The TicketNest context. Only valid inside a legacy project. */
+export function useProjectContext(): ProjectContext {
+  const shell = useShell()
+  if (!shell.legacy)
+    throw new Error('This view needs the TicketNest agent context')
+  return shell.legacy
+}
+
+/* ------------------------------------------------------------------ helpers */
+
+const histories = new Map<string, CheckPoint[]>()
+
+/** Keeps every check seen since the page opened (the APIs only return a short recent window). */
+function useCheckHistory(key: string, recent: CheckPoint[]): CheckPoint[] {
+  const last = recent.at(-1)?.ts ?? 0
+  return useMemo(() => {
+    const known = histories.get(key) ?? []
+    const byTs = new Map(known.map((c) => [c.ts, c]))
+    for (const c of recent) byTs.set(c.ts, c)
+    const merged = [...byTs.values()].sort((a, b) => a.ts - b.ts).slice(-720)
+    histories.set(key, merged)
+    return merged
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key, last, recent.length])
+}
+
+function useToast() {
+  const [message, setMessage] = useState('')
+  const toast = useCallback((next: string) => {
+    setMessage(next)
+    window.setTimeout(() => setMessage(''), 2600)
+  }, [])
+  return [message, toast] as const
+}
+
+function pageLabel(pathname: string): string | null {
+  const seg = pathname.split('/')[3] ?? ''
+  for (const group of PROJECT_PAGES)
+    for (const item of group.items) if (item.path === seg) return item.label
+  return null
+}
+
+export function visitUrl(endpoint: string | null | undefined): string | null {
+  if (!endpoint) return null
+  try {
+    const url = new URL(endpoint.replace('host.docker.internal', 'localhost'))
+    return url.origin
+  } catch {
+    return null
+  }
+}
+
+/* ------------------------------------------------------------------ chrome */
+
+function ProjectChrome({
+  view,
+  loading,
+  error,
+  children,
+  message,
+}: {
+  view: Pick<
+    ProjectView,
+    | 'id'
+    | 'name'
+    | 'health'
+    | 'environment'
+    | 'mode'
+    | 'url'
+    | 'repository'
+    | 'lastActivity'
+  > &
+    Partial<Pick<ProjectView, 'kind' | 'incidents' | 'approvals'>>
+  loading?: boolean
+  error?: ReactNode
+  children: ReactNode
+  message: string
+}) {
+  const location = useLocation()
+  const { incidentId } = useParams()
+  const page = pageLabel(location.pathname)
+  const crumbs: Crumb[] = [
+    { label: 'Projects', to: '/projects' },
+    { label: view.name, to: `/p/${view.id}` },
+  ]
+  if (page && page !== 'Overview')
+    crumbs.push({
+      label: page,
+      to: `/p/${view.id}/${location.pathname.split('/')[3]}`,
+    })
+  if (incidentId)
+    crumbs.push({
+      label:
+        incidentId.length > 18 ? `${incidentId.slice(0, 18)}…` : incidentId,
+    })
+  if (!page || page === 'Overview') crumbs.push({ label: 'Overview' })
+  const visit = view.url
+  return (
+    <Frame
+      crumbs={crumbs}
+      project={{
+        id: view.id,
+        name: view.name,
+        activeIncidents: view.incidents?.filter(
+          (i) => i.status === 'investigating',
+        ).length,
+        pendingApprovals: view.approvals?.length,
+      }}
+    >
+      <div className="proj-head">
+        <span className="project-icon lg" aria-hidden="true">
+          {view.name.charAt(0).toUpperCase()}
+        </span>
+        <div className="proj-id">
+          <div className="title-block">
+            <h1>{view.name}</h1>
+            <Pill tone={view.health.tone} live={view.health.tone === 'warn'}>
+              {view.health.label}
+            </Pill>
+          </div>
+          <div className="proj-meta">
+            {visit ? (
+              <span className="mono">{visit.replace(/^https?:\/\//, '')}</span>
+            ) : null}
+            <span>{view.environment}</span>
+            {view.kind ? (
+              <span className="connection-type">
+                Connection:{' '}
+                {view.kind === 'managed'
+                  ? 'Project-scoped local Docker'
+                  : 'Local Agent API'}
+              </span>
+            ) : null}
+            {view.mode ? <span>Mode: {view.mode}</span> : null}
+            {view.repository ? (
+              <a
+                className="link"
+                href={view.repository}
+                target="_blank"
+                rel="noreferrer"
+              >
+                <Icon.Github size={13} />{' '}
+                {view.repository.replace(
+                  /^https?:\/\/(www\.)?github\.com\//,
+                  '',
+                )}
+              </a>
+            ) : null}
+            <span>
+              Last activity <Ago ts={view.lastActivity} fallback="none yet" />
+            </span>
+          </div>
+        </div>
+        <span className="grow" />
+        {visit ? (
+          <a
+            className="btn sm"
+            href={visit}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            Visit app <Icon.External size={14} />
+          </a>
+        ) : null}
+      </div>
+      {loading ? <LoadingState label="Loading project…" /> : null}
+      {error}
+      {children}
+      {message ? (
+        <div className="toast" role="status">
+          {message}
+        </div>
+      ) : null}
+    </Frame>
+  )
+}
+
+/* ------------------------------------------------------------------ dispatch */
 
 export function ProjectLayout() {
   const { id } = useParams()
@@ -44,7 +292,7 @@ export function ProjectLayout() {
   const projects = useQuery({
     queryKey: ['managed-projects'],
     queryFn: projectApi.list,
-    enabled: !cached?.backendManaged,
+    enabled: !cached || Boolean(cached.backendManaged),
   })
   const isManaged =
     cached?.backendManaged ||
@@ -60,101 +308,366 @@ export function ProjectLayout() {
           { label: id ?? 'Project' },
         ]}
       >
-        <div className="card pad">Loading project…</div>
+        <LoadingState label="Loading project…" />
+      </Frame>
+    )
+  }
+  if (!cached && !isManaged) {
+    return (
+      <Frame
+        crumbs={[
+          { label: 'Projects', to: '/projects' },
+          { label: id ?? 'Project' },
+        ]}
+      >
+        <ErrorState
+          title="Project not found"
+          message={
+            projects.isError
+              ? `The project registry is unavailable: ${projects.error.message}`
+              : `No project with id “${id}” exists in this workspace.`
+          }
+        />
       </Frame>
     )
   }
   return isManaged ? <ManagedProjectLayout /> : <LegacyProjectLayout />
 }
 
+/* ------------------------------------------------------------------ TicketNest (legacy healer) */
+
 function LegacyProjectLayout() {
   const { id } = useParams()
   const project = useProject(id)
   const links = useServiceLinks()
+  const client = useQueryClient()
   const stateQuery = useAgentState()
   const incidentsQuery = useAgentIncidents()
   const stream = useEventStream()
-  const [message, setMessage] = useState('')
+  const [message, toast] = useToast()
+  const summaries = useMemo(
+    () => incidentsQuery.data ?? [],
+    [incidentsQuery.data],
+  )
+  const details = useQueries({
+    queries: summaries.map((s) => ({
+      queryKey: agentKeys.incident(s.id),
+      queryFn: () => agentApi.incident(s.id),
+      refetchInterval: s.status === 'investigating' ? 2000 : (false as const),
+      staleTime: s.status === 'investigating' ? 0 : 60_000,
+    })),
+  })
+  const state = stateQuery.data
+  const checks = useCheckHistory('legacy', legacyChecks(state))
 
-  const toast = useCallback((next: string) => {
-    setMessage(next)
-    window.setTimeout(() => setMessage(''), 2600)
-  }, [])
+  const refresh = useCallback(() => {
+    void client.invalidateQueries({ queryKey: agentKeys.state })
+    void client.invalidateQueries({ queryKey: agentKeys.incidents })
+  }, [client])
 
   if (!project) return <Navigate to="/projects" replace />
   if (!project.setupDone)
     return <Navigate to={`/p/${project.id}/setup`} replace />
 
-  const health = healthOf(stateQuery.data)
   const offline = stateQuery.isError
-  const url = project.url || links.shop_url
+  const canary = state?.canary ?? []
+  const latencies = canary
+    .filter((c) => c.ok && c.latency_s != null)
+    .map((c) => c.latency_s as number)
+  const queue = state && !('error' in state.queue) ? state.queue : null
+  const orders =
+    state && Array.isArray(state.orders)
+      ? state.orders.reduce((n, r) => n + Number(r.n), 0)
+      : null
 
-  const context: ProjectContext = {
+  const backend: LegacyBackend = {
+    setMode: agentApi.mode,
+    refresh,
+    healthyText: 'Customers can book and receive tickets',
+    metrics: [
+      {
+        label: 'Latency',
+        value: latencies.length
+          ? `${(latencies.reduce((a, b) => a + b, 0) / latencies.length).toFixed(2)}s`
+          : '–',
+      },
+      { label: 'Queue', value: queue ? queue.depth : '–' },
+      {
+        label: 'Dead-letter',
+        value: queue ? queue.dead_letter : '–',
+        tone: queue?.dead_letter ? 'warn' : '',
+      },
+      { label: 'Orders', value: orders ?? '–' },
+    ],
+    // eslint-disable-next-line react-hooks/rules-of-hooks
+    useIncidentDetail: (incidentId, enabled = true) =>
+      useAgentIncident(incidentId, enabled).data,
+    investigate: agentApi.investigate,
+    approve: agentApi.approval,
+    continueStep: agentApi.continueStep,
+    replay: agentApi.replay,
+    supportsLocalEdit: true,
+    supportsStepThrough: true,
+    supportsTestEnvironment: true,
+  }
+
+  const services = legacyServices(state)
+  const names = services.map((s) => s.name)
+  const detailById = new Map(details.map((d) => [d.data?.id, d.data]))
+  const health = offline
+    ? {
+        tone: 'bad' as const,
+        label: 'Agent offline',
+        sub: 'Cannot reach the agent API',
+      }
+    : healthOf(state, backend.healthyText)
+  const activity = buildActivity(
+    stream.events.map((e) => ({
+      id: e.id,
+      ts: e.ts,
+      type: e.type,
+      title: e.title,
+      detail: e.detail,
+      incident: e.incident,
+    })),
+  )
+
+  const view: ProjectView = {
+    kind: 'legacy',
+    id: project.id,
+    name: project.name,
+    url: project.url || links.shop_url,
+    repository: null,
+    environment: 'Docker Compose · local',
+    mode: state?.mode ?? null,
+    health,
+    services,
+    checks,
+    checkSource: 'Customer-journey canary (books a ticket end to end)',
+    incidents: [...summaries]
+      .reverse()
+      .map((s) =>
+        legacyIncident(s, detailById.get(s.id), stream.events, names),
+      ),
+    activity,
+    approvals: (state?.approvals ?? []).map((a) => ({
+      id: a.id,
+      incident: a.incident,
+      action: `${a.tool}(${cut(a.args, 80)})`,
+      reason: a.reason,
+      ts: a.ts,
+      timeoutS: state?.approval_timeout_s ?? 0,
+    })),
+    agent: {
+      model: state?.llm ?? null,
+      provider: state?.llm_provider ?? null,
+      ready: state?.llm_ok ?? null,
+      error: state?.llm_error ?? null,
+      busy: Boolean(state?.busy),
+      stepThrough: state?.step_through ?? null,
+      rules: state ? Object.entries(state.policy_rules) : [],
+      allowedActions: [],
+      breaker: null,
+    },
+    queue: queue ? { depth: queue.depth, dead: queue.dead_letter } : null,
+    orders,
+    watcher: state?.watcher.symptom ?? null,
+    lastActivity:
+      Math.max(canary.at(-1)?.ts ?? 0, stream.events.at(-1)?.ts ?? 0) || null,
+  }
+
+  const legacy: ProjectContext = {
     project,
-    state: stateQuery.data,
+    state,
     offline,
     events: stream.events,
     resetEvents: stream.reset,
-    incidents: incidentsQuery.data ?? [],
+    incidents: summaries,
     toast,
+    backend,
+  }
+  const context: ShellContext = {
+    view,
+    toast,
+    legacy,
+    managed: null,
+    actions: {
+      investigate: agentApi.investigate,
+      approve: agentApi.approval,
+      check: null,
+      setMode: agentApi.mode,
+      refresh,
+    },
   }
 
   return (
-    <Frame
-      crumbs={[{ label: 'Projects', to: '/projects' }, { label: project.name }]}
-      tabs={
-        <nav className="nv-tabs" aria-label="Project">
-          {TABS.map(([path, label]) => (
-            <NavLink
-              key={label}
-              to={path ? `/p/${project.id}/${path}` : `/p/${project.id}`}
-              end
-            >
-              {label}
-            </NavLink>
-          ))}
-        </nav>
+    <ProjectChrome
+      view={view}
+      message={message}
+      error={
+        offline ? (
+          <ErrorState
+            title="Cannot reach the agent"
+            message="Make sure the agent container is running. This page reconnects by itself."
+            retry={refresh}
+          />
+        ) : null
       }
     >
-      <div className="page-head">
-        <div className="title-block">
-          <h1>{project.name}</h1>
-          {offline ? (
-            <Badge tone="bad">Agent offline</Badge>
-          ) : (
-            <Badge tone={health.tone}>
-              <Dot tone={health.tone} live={health.tone === 'warn'} />
-              {health.label}
-            </Badge>
-          )}
-        </div>
-        <a
-          className="btn sm"
-          href={url}
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          Visit <Icon.External size={14} />
-        </a>
-      </div>
-
-      {offline ? (
-        <div className="callout bad">
-          <div className="callout-h">Cannot reach the agent</div>
-          <p className="dim">
-            Make sure the agent container is running, then this page reconnects
-            by itself.
-          </p>
-        </div>
-      ) : null}
-
       <Outlet context={context} />
+    </ProjectChrome>
+  )
+}
 
-      {message ? (
-        <div className="toast" role="status">
-          {message}
-        </div>
-      ) : null}
-    </Frame>
+/* ------------------------------------------------------------------ registered (managed) projects */
+
+function ManagedProjectLayout() {
+  const { id = '' } = useParams()
+  const client = useQueryClient()
+  const [message, toast] = useToast()
+  const stateQuery = useQuery({
+    queryKey: managedStateKey(id),
+    queryFn: () => projectApi.state(id),
+    enabled: Boolean(id),
+    refetchInterval: 3000,
+  })
+  const eventsQuery = useQuery({
+    queryKey: ['managed-project-events', id],
+    queryFn: () => projectApi.events(id),
+    enabled: Boolean(id),
+    refetchInterval: 3000,
+  })
+  const data = stateQuery.data
+  const events = useMemo(() => eventsQuery.data ?? [], [eventsQuery.data])
+  const checks = useCheckHistory(
+    `managed-${id}`,
+    data ? managedChecks(data.health_history ?? [], events) : [],
+  )
+  const refresh = useCallback(() => {
+    void client.invalidateQueries({ queryKey: managedStateKey(id) })
+    void client.invalidateQueries({ queryKey: ['managed-project-events', id] })
+  }, [client, id])
+
+  if (!data) {
+    return (
+      <ProjectChrome
+        message={message}
+        loading={stateQuery.isLoading}
+        error={
+          stateQuery.isError ? (
+            <CheckError message={stateQuery.error.message} />
+          ) : null
+        }
+        view={{
+          kind: 'managed',
+          id,
+          name: id,
+          health: {
+            tone: '',
+            label: stateQuery.isError ? 'Unavailable' : 'Loading',
+            sub: '',
+          },
+          environment: 'Docker Compose · local',
+          mode: null,
+          url: '',
+          repository: null,
+          lastActivity: null,
+        }}
+      >
+        {null}
+      </ProjectChrome>
+    )
+  }
+
+  const project = data.project
+  const services = managedServices(project, data.health)
+  const names = services.map((s) => s.name)
+  const incidents = [...data.incidents]
+    .sort((a, b) => b.started - a.started)
+    .map((i) => managedIncident(i, names))
+  const endpoint = Object.values(project.health_endpoints)[0]
+  const view: ProjectView = {
+    kind: 'managed',
+    id,
+    name: project.project_name,
+    url: visitUrl(endpoint) ?? '',
+    repository: project.github.html_url ?? project.github_repository,
+    environment: `${project.deployment_type === 'docker-compose' ? 'Docker Compose' : project.deployment_type} · local`,
+    mode: project.mode,
+    health: managedHealth(project, data.health, data.incidents),
+    services,
+    checks,
+    checkSource: `HTTP health rules + container state (${Object.values(project.health_endpoints).join(', ') || 'no endpoint'})`,
+    incidents,
+    activity: managedActivity(events),
+    approvals: data.incidents
+      .filter(
+        (i) =>
+          i.status === 'investigating' &&
+          i.approval?.status === 'pending' &&
+          i.approval,
+      )
+      .map((i) => ({
+        id: i.approval!.id,
+        incident: i.id,
+        action: `restart_service(${i.approval!.service})`,
+        reason: i.diagnosis?.root_cause ?? i.trigger,
+        ts: i.approval!.created_at,
+        timeoutS: i.approval!.timeout_s,
+      })),
+    agent: {
+      model: 'Gemini (project healer)',
+      provider: 'gemini',
+      ready: null,
+      error: null,
+      busy: data.incidents.some((i) => i.status === 'investigating'),
+      stepThrough: null,
+      rules: [],
+      allowedActions: [
+        'get_status (read)',
+        'get_logs (read)',
+        'record_diagnosis',
+        'escalate',
+        ...(project.healing_permissions.restart_service
+          ? [
+              `restart_service → ${project.service_whitelist.join(', ') || 'no allowlisted service'}`,
+            ]
+          : []),
+      ],
+      breaker: project.restart_breaker
+        ? {
+            tripped: project.restart_breaker.tripped,
+            service: project.restart_breaker.service,
+            reason: project.restart_breaker.reason,
+            at: project.restart_breaker.at,
+          }
+        : null,
+    },
+    queue: null,
+    orders: null,
+    watcher: null,
+    lastActivity:
+      Math.max(data.health?.checked_at ?? 0, events.at(-1)?.ts ?? 0) || null,
+  }
+
+  const context: ShellContext = {
+    view,
+    toast,
+    legacy: null,
+    managed: data,
+    actions: {
+      investigate: () => projectApi.investigate(id),
+      approve: (approvalId, decision) =>
+        projectApi.approve(id, approvalId, decision),
+      check: () => projectApi.check(id),
+      setMode: null,
+      refresh,
+    },
+  }
+
+  return (
+    <ProjectChrome view={view} message={message}>
+      <Outlet context={context} />
+    </ProjectChrome>
   )
 }

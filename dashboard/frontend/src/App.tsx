@@ -1,16 +1,22 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { BrowserRouter, Route, Routes } from 'react-router-dom'
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
 import { DummyAuthProvider } from './auth/AuthProvider'
 import { AppShell } from './components/AppShell'
 import { FaultlineProduct } from './faultline/Product'
 import { Landing } from './flow/Landing'
 import { Login } from './flow/Login'
 import { NewProject } from './flow/NewProject'
-import { Overview as ProjectOverview } from './flow/Overview'
+import {
+  ActivityPage,
+  IncidentDetailPage,
+  IncidentsPage,
+  OverviewPage,
+  SettingsPage,
+} from './flow/pagesCore'
+import { AnalyticsPage, HealerPage, InfraPage, MonitoringPage } from './flow/pagesNew'
 import { ProjectLayout } from './flow/ProjectLayout'
 import { Projects } from './flow/Projects'
 import { Setup } from './flow/Setup'
-import { ActivityTab, IncidentsTab, SettingsTab } from './flow/Tabs'
 import { NvRoot, RequireAuth } from './flow/ui'
 import { IncidentDetail } from './pages/IncidentDetail'
 import { Incidents } from './pages/Incidents'
@@ -45,10 +51,16 @@ export default function App() {
                 <Route path="/new" element={<NewProject />} />
                 <Route path="/p/:id/setup" element={<Setup />} />
                 <Route path="/p/:id" element={<ProjectLayout />}>
-                  <Route index element={<ProjectOverview />} />
-                  <Route path="incidents" element={<IncidentsTab />} />
-                  <Route path="activity" element={<ActivityTab />} />
-                  <Route path="settings" element={<SettingsTab />} />
+                  <Route index element={<OverviewPage />} />
+                  <Route path="monitoring" element={<MonitoringPage />} />
+                  <Route path="infrastructure" element={<InfraPage />} />
+                  <Route path="incidents" element={<IncidentsPage />} />
+                  <Route path="incidents/:incidentId" element={<IncidentDetailPage />} />
+                  <Route path="activity" element={<ActivityPage />} />
+                  <Route path="healer" element={<HealerPage />} />
+                  <Route path="analytics" element={<AnalyticsPage />} />
+                  <Route path="settings" element={<SettingsPage />} />
+                  <Route path="*" element={<Navigate to=".." relative="path" replace />} />
                 </Route>
               </Route>
             </Route>

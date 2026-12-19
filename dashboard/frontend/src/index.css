@@ -12,7 +12,7 @@
   --color-strong: #3a3a3a;
   --color-muted: #a3a3a3;
   --color-faint: #909090;
-  --color-signal: #ff5368;
+  --color-signal: #f5f5f5;
   --color-good: #69d5a0;
   --color-warn: #e8b464;
   --color-info: #86b8ff;
@@ -27,7 +27,9 @@
   --color-text: #f5f5f5;
   --color-muted: #a3a3a3;
   --color-faint: #6b6b6b;
-  --color-accent: #f0384f;
+  --color-accent: #f5f5f5;
+  --color-accent-contrast: #090909;
+  --color-danger: #f2555a;
   --color-ok: #3dd68c;
   --color-warn: #f5a524;
   --color-info: #4c9aff;
@@ -53,6 +55,9 @@
   --color-text: #171717;
   --color-muted: #525252;
   --color-faint: #737373;
+  --color-accent: #171717;
+  --color-accent-contrast: #fff;
+  --color-danger: #dc2626;
 }
 
 * {
@@ -113,16 +118,17 @@ summary {
 .brand-mark {
   display: grid;
   place-items: center;
-  width: 24px;
+  width: 30px;
   height: 24px;
-  border: 1px solid var(--color-strong);
-  border-radius: 6px;
 }
-.brand-mark i {
-  width: 7px;
-  height: 7px;
-  background: var(--color-accent);
-  border-radius: 50%;
+.brand-mark img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+:root[data-theme='light'] .brand-mark img {
+  filter: brightness(0);
 }
 .sidebar nav {
   display: flex;
@@ -155,13 +161,13 @@ summary {
   margin: 12px 8px;
 }
 .chaos-link {
-  color: var(--color-accent) !important;
+  color: var(--color-danger) !important;
 }
 .chaos-dot {
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: var(--color-accent);
+  background: var(--color-danger);
 }
 .sidebar-footer {
   margin-top: auto;
@@ -280,7 +286,7 @@ main {
   font-weight: 550;
 }
 .ui-button-primary {
-  color: #fff;
+  color: var(--color-accent-contrast);
   background: var(--color-accent);
 }
 .ui-button-ghost {
@@ -678,7 +684,7 @@ kbd {
   background: var(--color-ok);
 }
 .canary-fail {
-  background: var(--color-accent);
+  background: var(--color-danger);
   height: 14px !important;
 }
 .service-grid {
@@ -727,7 +733,7 @@ kbd {
 }
 .service-card p {
   margin: 16px 0 0;
-  color: var(--color-accent);
+  color: var(--color-danger);
   font-size: 12px;
 }
 .overview-grid,
@@ -792,7 +798,7 @@ kbd {
   border-radius: var(--radius-card);
 }
 .alert-banner {
-  border-color: var(--color-accent);
+  border-color: var(--color-danger);
 }
 .alert-banner strong,
 .approval-banner strong,
@@ -990,7 +996,7 @@ td {
   color: var(--color-muted);
 }
 .error-state {
-  border-color: var(--color-accent);
+  border-color: var(--color-danger);
 }
 .loading-state {
   flex-direction: column;
@@ -1048,7 +1054,7 @@ td {
 .login-mark i {
   width: 13px;
   height: 13px;
-  background: #f0384f;
+  background: var(--color-accent);
   border-radius: 50%;
 }
 .login-card .eyebrow {
@@ -1101,10 +1107,10 @@ td {
   color: var(--color-muted);
 }
 .error-text {
-  color: var(--color-accent);
+  color: var(--color-danger);
 }
 .system-pill.offline i {
-  background: var(--color-accent);
+  background: var(--color-danger);
 }
 .sr-only {
   position: absolute;
