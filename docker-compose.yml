@@ -1,0 +1,120 @@
+# TicketNest + Self-Healing agent. Start everything with:  docker compose up --build
+name: ticketnest
+
+x-restart: &restart
+  restart: unless-stopped
+
+services:
+  # ---------------------------------------------------------------- the test service (what gets broken)
+  db:
+    image: postgres:16-alpine
+    container_name: tn-db
+    environment:
+      POSTGRES_USER: shop
+      POSTGRES_PASSWORD: shop
+      POSTGRES_DB: shop
+    volumes:
+      - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U shop -d shop"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    container_name: tn-redis
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  provider:
+    build: ./provider
+    container_name: tn-provider
+    <<: *restart
+
+  shop:
+    build: ./shop
+    container_name: tn-shop
+    <<: *restart
+    environment:
+      DATABASE_URL: postgresql://shop:shop@db:5432/shop
+      REDIS_URL: redis://redis:6379/0
+    ports:
+      - "8000:8000"
+    depends_on:
+      db: {condition: service_healthy}
+      redis: {condition: service_healthy}
+
+  worker:
+    build: ./worker
+    container_name: tn-worker
+    <<: *restart
+    environment:
+      DATABASE_URL: postgresql://shop:shop@db:5432/shop
+      REDIS_URL: redis://redis:6379/0
+      CONFIG_PATH: /config/worker.json
+    volumes:
+      - ./config:/config:ro
+    depends_on:
+      db: {condition: service_healthy}
+      redis: {condition: service_healthy}
+      provider: {condition: service_started}
+
+  # ---------------------------------------------------------------- the healer agent
+  agent:
+    build: ./agent
+    container_name: tn-agent
+    <<: *restart
+    env_file: .env
+    environment:
+      DATABASE_URL_RO: postgresql://agent_ro:agent_ro@db:5432/shop   # read-only DB role
+      REDIS_URL: redis://redis:6379/0
+      SHOP_URL: http://shop:8000
+      PROVIDER_URL: http://provider:9000
+      CONFIG_DIR: /config
+      STATE_DIR: /state
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock   # lets the agent restart/inspect the 3 app containers (whitelisted in code)
+      - ./config:/config
+      - ./state:/state
+    ports:
+      - "8100:8100"
+    depends_on:
+      shop: {condition: service_started}
+
+  # ---------------------------------------------------------------- fault injector (separate from the agent on purpose)
+  chaos:
+    build: ./chaos
+    container_name: tn-chaos
+    <<: *restart
+    environment:
+      SHOP_URL: http://shop:8000
+      DATABASE_ADMIN_URL: postgresql://shop:shop@db:5432/shop
+      REDIS_URL: redis://redis:6379/0
+      CONFIG_DIR: /config
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./config:/config
+    ports:
+      - "8200:8200"
+    depends_on:
+      db: {condition: service_healthy}
+
+  # ---------------------------------------------------------------- the UI
+  dashboard:
+    build: ./dashboard
+    container_name: tn-dashboard
+    <<: *restart
+    environment:
+      AGENT_URL: http://agent:8100
+      CHAOS_URL: http://chaos:8200
+      SHOP_PUBLIC_URL: http://localhost:8000
+      DISPLAY_TZ: ${DISPLAY_TZ:-Asia/Kolkata}
+    ports:
+      - "8501:8501"
+    depends_on:
+      - agent
+      - chaos

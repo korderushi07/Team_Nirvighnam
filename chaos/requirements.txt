@@ -1,0 +1,6 @@
+fastapi
+uvicorn
+requests
+redis
+psycopg2-binary
+docker

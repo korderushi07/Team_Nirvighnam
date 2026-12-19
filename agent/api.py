@@ -1,0 +1,58 @@
+"""Small control API the dashboard talks to."""
+from fastapi import FastAPI, HTTPException
+from pydantic import BaseModel
+
+
+class ModeBody(BaseModel):
+    mode: str
+
+
+class DecisionBody(BaseModel):
+    decision: str  # approve | deny
+
+
+def create_app(healer):
+    app = FastAPI(title="Self-healing agent control API")
+
+    @app.get("/state")
+    def state():
+        return healer.state()
+
+    @app.get("/events")
+    def events(after: int = 0):
+        return healer.events.since(after)
+
+    @app.post("/mode")
+    def mode(body: ModeBody):
+        if not healer.set_mode(body.mode):
+            raise HTTPException(400, "mode must be shadow, approval or autonomous")
+        return {"mode": healer.mode}
+
+    @app.post("/approvals/{aid}")
+    def approval(aid: str, body: DecisionBody):
+        if not healer.decide_approval(aid, body.decision == "approve"):
+            raise HTTPException(404, "no pending approval with that id")
+        return {"ok": True}
+
+    @app.get("/incidents")
+    def incidents():
+        return [healer._inc_summary(i) for i in healer.incidents]
+
+    @app.get("/incidents/{iid}")
+    def incident(iid: str):
+        for i in healer.incidents:
+            if i["id"] == iid:
+                return {**healer._inc_summary(i), "brief": i["brief"]}
+        raise HTTPException(404, "no such incident")
+
+    @app.post("/investigate")
+    def investigate():
+        iid = healer.start_incident("manual: operator asked for an investigation")
+        return {"incident": iid}
+
+    @app.post("/reset")
+    def reset():
+        healer.reset()
+        return {"ok": True}
+
+    return app

@@ -1,0 +1,9 @@
+fastapi
+uvicorn
+pydantic
+requests
+redis
+psycopg2-binary
+docker
+google-genai
+tzdata
