@@ -72,7 +72,7 @@ function ProductPreview() {
           <span>Infrastructure map</span>
           <span>Incidents</span>
           <span>Activity</span>
-          <span>AI Healer</span>
+          <span>Self-healing</span>
           <span>Analytics</span>
         </div>
         <div className="preview-main">
@@ -187,31 +187,35 @@ export function Landing() {
   const cta = auth.isAuthenticated ? '/projects' : '/login'
   return (
     <div className="landing">
-      <header className="bar">
-        <div className="wrap bar-in">
-          <Logo />
-          <nav className="land-nav" aria-label="Sections">
-            <a href="#how">How it works</a>
-            <a href="#features">Features</a>
-            <a href="#integrations">Integrations</a>
-            <a href="#security">Security</a>
-          </nav>
-          <span className="grow" />
-          <ThemeToggle />
-          {auth.isAuthenticated ? (
-            <Link to="/projects" className="btn primary sm">
-              Dashboard
+      <header className="landing-nav-shell">
+        <div className="wrap">
+          <div className="landing-nav">
+            <Link to="/" className="landing-nav-mark" aria-label="Nirvighnam home">
+              <img src="/nirvighnam-mark.png" alt="" aria-hidden="true" />
             </Link>
-          ) : (
-            <>
-              <Link to="/login" className="btn ghost sm">
-                Sign in
+            <nav className="land-nav" aria-label="Sections">
+              <a href="#how">How it works</a>
+              <a href="#features">Features</a>
+              <a href="#integrations">Integrations</a>
+              <a href="#security">Security</a>
+            </nav>
+            <span className="grow" />
+            <ThemeToggle />
+            {auth.isAuthenticated ? (
+              <Link to="/projects" className="landing-nav-cta">
+                Dashboard
               </Link>
-              <Link to="/login" className="btn primary sm">
-                Get started
-              </Link>
-            </>
-          )}
+            ) : (
+              <>
+                <Link to="/login" className="landing-nav-signin">
+                  Sign in
+                </Link>
+                <Link to="/login" className="landing-nav-cta">
+                  Get started
+                </Link>
+              </>
+            )}
+          </div>
         </div>
       </header>
 
@@ -431,6 +435,24 @@ export function Landing() {
               Create your first project <Icon.Arrow />
             </Link>
           </Reveal>
+          <div className="closing-art" aria-hidden="true">
+            <span className="closing-orb" />
+            <span className="closing-cube cube-small">
+              <i className="face front" />
+              <i className="face side" />
+              <i className="face top" />
+            </span>
+            <span className="closing-cube cube-large">
+              <i className="face front" />
+              <i className="face side" />
+              <i className="face top" />
+            </span>
+            <span className="closing-cube cube-small">
+              <i className="face front" />
+              <i className="face side" />
+              <i className="face top" />
+            </span>
+          </div>
         </div>
       </section>
 

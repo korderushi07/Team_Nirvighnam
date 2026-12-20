@@ -8,6 +8,7 @@ import type {
   ProjectIncident,
   ProjectService,
 } from '../types/api'
+import { KV, Panel } from './kit'
 import { Badge, Dot, Icon } from './ui'
 
 const STATE_KEY = (id: string) => ['managed-project-state', id]
@@ -43,10 +44,12 @@ export function CheckError({ message }: { message: string }) {
         <div className="stack">
           <p className="dim">
             This browser does not hold this project&apos;s access token. It is
-            kept per dashboard address, so localhost:5173 and localhost:8501
-            are separate. Paste the token below. If it is lost, an admin can
-            issue a new one with{' '}
-            <code>docker exec tn-agent python project_token.py rotate {id}</code>
+            kept per dashboard address, so localhost:5173 and localhost:8501 are
+            separate. Paste the token below. If it is lost, an admin can issue a
+            new one with{' '}
+            <code>
+              docker exec tn-agent python project_token.py rotate {id}
+            </code>
           </p>
           <div className="row">
             <input
@@ -201,7 +204,7 @@ export function HealthDetails({
             </span>
           </div>
           {service.http.problems?.length ? (
-            <ul className="dim">
+            <ul className="health-problems">
               {service.http.problems.map((problem) => (
                 <li key={problem}>{problem}</li>
               ))}
@@ -275,7 +278,9 @@ export function ManagedControls({
           onClick={() =>
             check.mutate(undefined, {
               onSuccess: (r) =>
-                onDone?.(r.healthy ? 'Health check passed' : 'Health check failed'),
+                onDone?.(
+                  r.healthy ? 'Health check passed' : 'Health check failed',
+                ),
             })
           }
         >
@@ -299,8 +304,8 @@ export function ManagedControls({
           <div className="callout-h">Automatic restarts are paused</div>
           <p className="dim">
             {project.restart_breaker.reason}. Nirvighnam will not restart
-            anything in this project, or open new incidents automatically,
-            until you fix the root cause and reset the breaker.
+            anything in this project, or open new incidents automatically, until
+            you fix the root cause and reset the breaker.
           </p>
           <button
             className="btn sm"
@@ -348,7 +353,6 @@ export function ManagedControls({
   )
 }
 
-
 export function ConnectionEvidence({
   project,
   incidents,
@@ -361,11 +365,10 @@ export function ConnectionEvidence({
     .find((item) => item.healthy)
   const verifiedIncident = lastVerified(incidents)
   return (
-    <div className="cards two">
-        <div className="card stack">
-          <h3>Connection evidence</h3>
-          <div className="row">
-            <span className="dim">Repository</span>
+    <div className="grid-2">
+      <Panel title="Connection evidence" icon={<Icon.Box size={15} />}>
+        <div className="kvs">
+          <KV label="Repository">
             <a
               className="link"
               href={project.github.html_url ?? project.github_repository}
@@ -374,49 +377,39 @@ export function ConnectionEvidence({
             >
               {project.github.full_name ?? project.github_repository}
             </a>
-          </div>
-          <div className="row">
-            <span className="dim">Branch</span>
-            <span>{project.github.branch ?? 'Not verified'}</span>
-          </div>
-          <div className="row">
-            <span className="dim">Docker Engine</span>
-            <span>
-              {project.connector.engine_version ?? project.connector.status}
-            </span>
-          </div>
-          <div className="row">
-            <span className="dim">Connector scope</span>
+          </KV>
+          <KV label="Branch">{project.github.branch ?? 'Not verified'}</KV>
+          <KV label="Docker Engine">
+            {project.connector.engine_version ?? project.connector.status}
+          </KV>
+          <KV label="Connector scope">
             <code>{project.connector_id}</code>
-          </div>
-          <div className="row">
-            <span className="dim">Health endpoint</span>
+          </KV>
+          <KV label="Health endpoint">
             <code>
               {Object.values(project.health_endpoints).join(', ') ||
                 'Not configured'}
             </code>
-          </div>
+          </KV>
         </div>
-        <div className="card stack">
-          <h3>Verified status</h3>
-          <div className="row">
-            <span>Connected</span>
+      </Panel>
+      <Panel title="Verified status" icon={<Icon.Shield size={15} />}>
+        <div className="kvs">
+          <KV label="Connected">
             <Badge
               tone={project.connection_status === 'connected' ? 'ok' : 'bad'}
             >
               {project.connection_status}
             </Badge>
-          </div>
-          <div className="row">
-            <span>Monitoring</span>
+          </KV>
+          <KV label="Monitoring">
             <Badge
               tone={project.monitoring_status === 'monitoring' ? 'ok' : 'warn'}
             >
               {project.monitoring_status}
             </Badge>
-          </div>
-          <div className="row">
-            <span>Healing enabled</span>
+          </KV>
+          <KV label="Healing enabled">
             <Badge
               tone={project.healing_permissions.restart_service ? 'warn' : ''}
             >
@@ -424,24 +417,22 @@ export function ConnectionEvidence({
                 ? 'restart_service'
                 : 'No recovery permission'}
             </Badge>
-          </div>
-          <div className="row">
-            <span>Verification passed</span>
+          </KV>
+          <KV label="Verification passed">
             <Badge tone={verifiedIncident ? 'ok' : ''}>
               {verifiedIncident
                 ? time(verifiedIncident.verifier?.checked_at)
                 : 'No recovery verified yet'}
             </Badge>
-          </div>
-          <div className="row">
-            <span className="dim">Last successful health check</span>
-            <span>{time(lastGood?.checked_at)}</span>
-          </div>
+          </KV>
+          <KV label="Last successful health check">
+            {time(lastGood?.checked_at)}
+          </KV>
         </div>
-      </div>
+      </Panel>
+    </div>
   )
 }
-
 
 export function SettingsView({
   project,
@@ -469,7 +460,7 @@ export function SettingsView({
       client.invalidateQueries({ queryKey: STATE_KEY(projectId) }),
   })
   return (
-    <div className="card stack">
+    <div className="card stack form-card">
       <h3>Project-scoped safety configuration</h3>
       <p className="dim">
         Changes apply only to containers discovered with this project’s Docker
@@ -544,13 +535,17 @@ export function SettingsView({
           {save.error.message}
         </p>
       ) : null}
-      <button
-        className="btn primary"
-        disabled={save.isPending}
-        onClick={() => save.mutate()}
-      >
-        {save.isPending ? 'Saving…' : 'Save permissions and enable monitoring'}
-      </button>
+      <div className="form-foot">
+        <button
+          className="btn primary"
+          disabled={save.isPending}
+          onClick={() => save.mutate()}
+        >
+          {save.isPending
+            ? 'Saving…'
+            : 'Save permissions and enable monitoring'}
+        </button>
+      </div>
     </div>
   )
 }

@@ -6,6 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 import settings as S
+import olostep
 
 
 class ModeBody(BaseModel):
@@ -34,6 +35,10 @@ class ProjectPermissionsBody(BaseModel):
     healing_permissions: dict[str, bool]
     mode: str = "shadow"
     confirm_autonomous: bool = False
+
+
+class OlostepAnswerBody(BaseModel):
+    question: str
 
 
 def create_app(healer, project_control=None):
@@ -136,6 +141,25 @@ def create_app(healer, project_control=None):
         The dashboard proxy adds it server-side, so the browser never sees it."""
         if S.ADMIN_TOKEN and not (token and hmac.compare_digest(token, S.ADMIN_TOKEN)):
             raise HTTPException(401, "admin token required")
+
+    @app.post("/olostep/answer")
+    def olostep_answer(
+        body: OlostepAnswerBody,
+        x_admin_token: str | None = Header(default=None, alias="X-Admin-Token"),
+    ):
+        require_admin(x_admin_token)
+        question = body.question.strip()
+        if not question or len(question) > 500:
+            raise HTTPException(400, "question must contain 1 to 500 characters")
+        if not S.OLOSTEP_API_KEY:
+            raise HTTPException(503, "Olostep is not configured")
+        healer.events.emit("tool", f"olostep_answer({question[:80]})", {"question": question}, None)
+        result = olostep.answer(question)
+        if not result["ok"]:
+            healer.events.emit("result", "Olostep lookup failed", result, None)
+            raise HTTPException(502, result["error"])
+        healer.events.emit("result", "Public documentation search via Olostep", result, None)
+        return result
 
     @app.get("/projects")
     def projects_list(x_admin_token: str | None = Header(default=None, alias="X-Admin-Token")):

@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import type { ReactNode } from 'react'
 import { useMutation } from '@tanstack/react-query'
+import { motion } from 'framer-motion'
 import { readString, toRecord } from '../lib/format'
 import type {
   AgentEvent,
@@ -24,7 +25,7 @@ import {
 } from './incident'
 import { Markdown } from './Markdown'
 import { useProjectContext } from './ProjectLayout'
-import { Dot, useNow } from './ui'
+import { Dot, Icon, useNow } from './ui'
 
 /* ------------------------------------------------------------------ progress strip */
 
@@ -38,28 +39,55 @@ export function PhaseStrip({
   onSelect?: (key: PhaseKey) => void
 }) {
   return (
-    <div className="strip">
+    <div className="strip" role="list" aria-label="Recovery phases">
       {views.map((view, index) => {
         const tone = stepTone(view.status)
-        const live = view.status === 'running' || view.status === 'waiting'
+        const previous = views[index - 1]
+        // A connector fills only when the earlier phase really finished, from backend step events.
+        const reached = previous
+          ? stepTone(previous.status) === 'ok' ||
+            stepTone(previous.status) === 'bad'
+          : false
+        const lineTone =
+          previous && stepTone(previous.status) === 'bad' ? 'bad' : ''
         const body = (
           <>
-            <Dot tone={tone} live={live} />
+            <span className="strip-mark" aria-hidden="true">
+              {tone === 'ok' ? (
+                <Icon.Check size={12} />
+              ) : tone === 'bad' ? (
+                <Icon.Cross size={12} />
+              ) : null}
+            </span>
             {view.label}
+            <span className="sr-only">: {view.summary}</span>
           </>
         )
+        const cls = `strip-step ${tone} ${view.status === 'waiting' ? 'waiting' : ''} ${selected === view.key ? 'sel' : ''}`
         return (
-          <span className="strip-item" key={view.key}>
-            {index > 0 ? <i className="strip-line" /> : null}
+          <span className="strip-item" key={view.key} role="listitem">
+            {index > 0 ? (
+              <span className={`strip-line ${lineTone}`} aria-hidden="true">
+                <motion.i
+                  initial={false}
+                  animate={{ scaleX: reached ? 1 : 0 }}
+                  transition={{ duration: 0.3, ease: 'easeOut' }}
+                />
+              </span>
+            ) : null}
             {onSelect ? (
               <button
-                className={`strip-step ${tone} ${selected === view.key ? 'sel' : ''}`}
+                className={cls}
                 onClick={() => onSelect(view.key)}
+                title={view.summary}
+                aria-pressed={selected === view.key}
               >
                 {body}
               </button>
             ) : (
-              <span className={`strip-step ${tone}`}>{body}</span>
+              <span className={cls} title={view.summary}>
+                {body}
+              </span>
             )}
           </span>
         )

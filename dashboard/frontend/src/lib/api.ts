@@ -98,6 +98,16 @@ export const agentApi = {
     request<import('../types/api').ActionResponse>('/api/agent/reset', {
       method: 'POST',
     }),
+  olostepAnswer: (question: string) =>
+    request<{
+      ok: boolean
+      error?: string
+      data: unknown
+      sources: string[]
+    }>('/api/agent/olostep/answer', {
+      method: 'POST',
+      body: JSON.stringify({ question }),
+    }),
 }
 
 export const chaosApi = {

@@ -1,7 +1,14 @@
 /** Global application shell: grouped sidebar, top navbar (workspace switcher, breadcrumbs, search, notifications, profile). */
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { PropsWithChildren, ReactNode } from 'react'
-import { Link, NavLink, useLocation, useMatch, useNavigate } from 'react-router-dom'
+import {
+  Link,
+  NavLink,
+  useLocation,
+  useMatch,
+  useNavigate,
+} from 'react-router-dom'
+import { AnimatePresence, motion } from 'framer-motion'
 import { useAuth } from '../auth/context'
 import { Dot, Icon, Logo, ThemeToggle } from './ui'
 import { useWorkspace, type Notice } from './workspace'
@@ -40,32 +47,70 @@ function useDismiss<T extends HTMLElement>(open: boolean, close: () => void) {
 
 export const PROJECT_PAGES: Array<{
   group: string
-  items: Array<{ path: string; label: string; icon: ReactNode; badge?: 'incidents' | 'approvals' }>
+  items: Array<{
+    path: string
+    label: string
+    icon: ReactNode
+    badge?: 'incidents' | 'approvals'
+  }>
 }> = [
   {
-    group: 'Monitor',
+    group: 'Project',
     items: [
       { path: '', label: 'Overview', icon: <Icon.Home size={16} /> },
-      { path: 'monitoring', label: 'Monitoring', icon: <Icon.Pulse size={16} /> },
-      { path: 'infrastructure', label: 'Infrastructure map', icon: <Icon.Network size={16} /> },
-    ],
-  },
-  {
-    group: 'Respond',
-    items: [
-      { path: 'incidents', label: 'Incidents', icon: <Icon.Alert size={16} />, badge: 'incidents' },
-      { path: 'activity', label: 'Activity', icon: <Icon.Timeline size={16} /> },
-      { path: 'healer', label: 'AI Healer', icon: <Icon.Spark size={16} />, badge: 'approvals' },
+      {
+        path: 'monitoring',
+        label: 'Monitoring',
+        icon: <Icon.Pulse size={16} />,
+      },
+      {
+        path: 'incidents',
+        label: 'Incidents',
+        icon: <Icon.Alert size={16} />,
+        badge: 'incidents',
+      },
+      {
+        path: 'healer',
+        label: 'Self-healing',
+        icon: <Icon.Spark size={16} />,
+        badge: 'approvals',
+      },
+      {
+        path: 'activity',
+        label: 'Activity log',
+        icon: <Icon.Timeline size={16} />,
+      },
     ],
   },
   {
     group: 'Insights',
     items: [
+      {
+        path: 'infrastructure',
+        label: 'Infrastructure map',
+        icon: <Icon.Network size={16} />,
+      },
       { path: 'analytics', label: 'Analytics', icon: <Icon.Chart size={16} /> },
+    ],
+  },
+  {
+    group: 'Configuration',
+    items: [
       { path: 'settings', label: 'Settings', icon: <Icon.Gear size={16} /> },
     ],
   },
 ]
+
+/** The selected-item background, shared between links so it slides on navigation. */
+function ActiveMark() {
+  return (
+    <motion.span
+      layoutId="nv-side-active"
+      className="side-active"
+      transition={{ type: 'tween', duration: 0.18, ease: 'easeOut' }}
+    />
+  )
+}
 
 function Sidebar({
   project,
@@ -86,27 +131,53 @@ function Sidebar({
       <nav className="side-nav">
         <div className="side-group">
           <span className="side-label">Workspace</span>
-          <NavLink to="/projects" end className="side-link" onClick={onNavigate} title="Projects">
-            <Icon.Folder size={16} />
-            <span className="side-text">Projects</span>
+          <NavLink
+            to="/projects"
+            end
+            className="side-link"
+            onClick={onNavigate}
+            title="Projects"
+          >
+            {({ isActive }) => (
+              <>
+                {isActive ? <ActiveMark /> : null}
+                <Icon.Folder size={16} />
+                <span className="side-text">Projects</span>
+              </>
+            )}
           </NavLink>
-          <NavLink to="/new" className="side-link" onClick={onNavigate} title="New project">
-            <Icon.Plus size={16} />
-            <span className="side-text">New project</span>
+          <NavLink
+            to="/new"
+            className="side-link"
+            onClick={onNavigate}
+            title="New project"
+          >
+            {({ isActive }) => (
+              <>
+                {isActive ? <ActiveMark /> : null}
+                <Icon.Plus size={16} />
+                <span className="side-text">New project</span>
+              </>
+            )}
           </NavLink>
         </div>
+        {project ? (
+          <Link
+            to={`/p/${project.id}`}
+            className="side-proj"
+            onClick={onNavigate}
+            title={project.name}
+          >
+            <span className="project-icon sm" aria-hidden="true">
+              {project.name.charAt(0).toUpperCase()}
+            </span>
+            <span className="side-text trunc">{project.name}</span>
+          </Link>
+        ) : null}
         {project
           ? PROJECT_PAGES.map((group) => (
               <div className="side-group" key={group.group}>
-                <span className="side-label">
-                  {group.group === 'Monitor' ? (
-                    <span className="side-project trunc" title={project.name}>
-                      {project.name}
-                    </span>
-                  ) : (
-                    group.group
-                  )}
-                </span>
+                <span className="side-label">{group.group}</span>
                 {group.items.map((item) => {
                   const count =
                     item.badge === 'incidents'
@@ -117,15 +188,26 @@ function Sidebar({
                   return (
                     <NavLink
                       key={item.path}
-                      to={item.path ? `/p/${project.id}/${item.path}` : `/p/${project.id}`}
+                      to={
+                        item.path
+                          ? `/p/${project.id}/${item.path}`
+                          : `/p/${project.id}`
+                      }
                       end={!item.path}
                       className="side-link"
                       onClick={onNavigate}
                       title={item.label}
                     >
-                      {item.icon}
-                      <span className="side-text">{item.label}</span>
-                      {count ? <span className="side-badge">{count}</span> : null}
+                      {({ isActive }) => (
+                        <>
+                          {isActive ? <ActiveMark /> : null}
+                          {item.icon}
+                          <span className="side-text">{item.label}</span>
+                          {count ? (
+                            <span className="side-badge">{count}</span>
+                          ) : null}
+                        </>
+                      )}
                     </NavLink>
                   )
                 })}
@@ -156,7 +238,12 @@ function WorkspaceSwitcher({ current }: { current: ProjectNav | null }) {
   const { projects } = useWorkspace()
   return (
     <div className="menu-wrap" ref={ref}>
-      <button className="ws-btn" onClick={() => setOpen(!open)} aria-expanded={open} aria-haspopup="menu">
+      <button
+        className="ws-btn"
+        onClick={() => setOpen(!open)}
+        aria-expanded={open}
+        aria-haspopup="menu"
+      >
         <span className="ws-mark" aria-hidden="true">
           N
         </span>
@@ -194,9 +281,21 @@ function WorkspaceSwitcher({ current }: { current: ProjectNav | null }) {
 
 /* ------------------------------------------------------------------ search (⌘K) */
 
-type SearchItem = { id: string; group: string; label: string; hint?: string; to: string }
+type SearchItem = {
+  id: string
+  group: string
+  label: string
+  hint?: string
+  to: string
+}
 
-function CommandPalette({ onClose, project }: { onClose: () => void; project: ProjectNav | null }) {
+function CommandPalette({
+  onClose,
+  project,
+}: {
+  onClose: () => void
+  project: ProjectNav | null
+}) {
   const navigate = useNavigate()
   const { projects } = useWorkspace()
   const [query, setQuery] = useState('')
@@ -211,7 +310,9 @@ function CommandPalette({ onClose, project }: { onClose: () => void; project: Pr
             id: `page-${item.path}`,
             group: project.name,
             label: item.label,
-            to: item.path ? `/p/${project.id}/${item.path}` : `/p/${project.id}`,
+            to: item.path
+              ? `/p/${project.id}/${item.path}`
+              : `/p/${project.id}`,
           })
     }
     for (const p of projects)
@@ -222,11 +323,30 @@ function CommandPalette({ onClose, project }: { onClose: () => void; project: Pr
         hint: p.status,
         to: p.setupDone ? `/p/${p.id}` : `/p/${p.id}/setup`,
       })
-    list.push({ id: 'all', group: 'Navigation', label: 'All projects', to: '/projects' })
-    list.push({ id: 'new', group: 'Actions', label: 'Create a new project', to: '/new' })
-    list.push({ id: 'home', group: 'Navigation', label: 'Product home page', to: '/' })
+    list.push({
+      id: 'all',
+      group: 'Navigation',
+      label: 'All projects',
+      to: '/projects',
+    })
+    list.push({
+      id: 'new',
+      group: 'Actions',
+      label: 'Create a new project',
+      to: '/new',
+    })
+    list.push({
+      id: 'home',
+      group: 'Navigation',
+      label: 'Product home page',
+      to: '/',
+    })
     const q = query.trim().toLowerCase()
-    return q ? list.filter((i) => `${i.label} ${i.group} ${i.hint ?? ''}`.toLowerCase().includes(q)) : list
+    return q
+      ? list.filter((i) =>
+          `${i.label} ${i.group} ${i.hint ?? ''}`.toLowerCase().includes(q),
+        )
+      : list
   }, [projects, project, query])
 
   const go = (item: SearchItem | undefined) => {
@@ -237,13 +357,24 @@ function CommandPalette({ onClose, project }: { onClose: () => void; project: Pr
 
   let lastGroup = ''
   return (
-    <div className="palette-back" onMouseDown={onClose}>
-      <div
+    <motion.div
+      className="palette-back"
+      onMouseDown={onClose}
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      transition={{ duration: 0.15 }}
+    >
+      <motion.div
         className="palette"
         role="dialog"
         aria-modal="true"
         aria-label="Search"
         onMouseDown={(event) => event.stopPropagation()}
+        initial={{ opacity: 0, scale: 0.98, y: -6 }}
+        animate={{ opacity: 1, scale: 1, y: 0 }}
+        exit={{ opacity: 0, scale: 0.98, y: -6 }}
+        transition={{ duration: 0.16, ease: 'easeOut' }}
       >
         <div className="palette-in">
           <Icon.Search size={16} />
@@ -269,7 +400,9 @@ function CommandPalette({ onClose, project }: { onClose: () => void; project: Pr
           <kbd>Esc</kbd>
         </div>
         <div className="palette-list" role="listbox">
-          {items.length === 0 ? <div className="palette-empty dim">No matches for “{query}”</div> : null}
+          {items.length === 0 ? (
+            <div className="palette-empty dim">No matches for “{query}”</div>
+          ) : null}
           {items.map((item, i) => {
             const header = item.group !== lastGroup ? item.group : null
             lastGroup = item.group
@@ -291,8 +424,8 @@ function CommandPalette({ onClose, project }: { onClose: () => void; project: Pr
             )
           })}
         </div>
-      </div>
-    </div>
+      </motion.div>
+    </motion.div>
   )
 }
 
@@ -312,7 +445,11 @@ function Notifications() {
         aria-expanded={open}
       >
         <Icon.Bell />
-        {notices.length ? <span className={`bell-n ${urgent ? 'bad' : 'warn'}`}>{notices.length}</span> : null}
+        {notices.length ? (
+          <span className={`bell-n ${urgent ? 'bad' : 'warn'}`}>
+            {notices.length}
+          </span>
+        ) : null}
       </button>
       {open ? (
         <div className="menu notif-menu" role="menu">
@@ -323,7 +460,13 @@ function Notifications() {
             </div>
           ) : (
             notices.map((n: Notice) => (
-              <Link key={n.id} to={n.to} role="menuitem" className="notif" onClick={() => setOpen(false)}>
+              <Link
+                key={n.id}
+                to={n.to}
+                role="menuitem"
+                className="notif"
+                onClick={() => setOpen(false)}
+              >
                 <Dot tone={n.tone} live={n.tone === 'warn'} />
                 <span className="notif-t">
                   <b>{n.title}</b>
@@ -347,7 +490,12 @@ function UserMenu() {
   const initial = (auth.email ?? '?').charAt(0).toUpperCase()
   return (
     <div className="menu-wrap" ref={ref}>
-      <button className="avatar" onClick={() => setOpen(!open)} aria-label="Account menu" aria-expanded={open}>
+      <button
+        className="avatar"
+        onClick={() => setOpen(!open)}
+        aria-label="Account menu"
+        aria-expanded={open}
+      >
         {initial}
       </button>
       {open ? (
@@ -401,7 +549,10 @@ export function Frame({
   const [collapsed, setCollapsed] = useState(readCollapsed)
   const [searching, setSearching] = useState(false)
   const nav: ProjectNav | null =
-    project ?? (match?.params.id ? { id: match.params.id, name: crumbs[1]?.label ?? match.params.id } : null)
+    project ??
+    (match?.params.id
+      ? { id: match.params.id, name: crumbs[1]?.label ?? match.params.id }
+      : null)
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -430,23 +581,34 @@ export function Frame({
   }
 
   return (
-    <div className={`app ${className} ${collapsed ? 'collapsed' : ''} ${mobileOpen ? 'nav-open' : ''}`}>
+    <div
+      className={`app ${className} ${collapsed ? 'collapsed' : ''} ${mobileOpen ? 'nav-open' : ''}`}
+    >
       <Sidebar
         project={nav}
         collapsed={collapsed}
         onCollapse={toggleCollapsed}
         onNavigate={() => setMobileOpen(false)}
       />
-      {mobileOpen ? <div className="side-scrim" onClick={() => setMobileOpen(false)} /> : null}
+      {mobileOpen ? (
+        <div className="side-scrim" onClick={() => setMobileOpen(false)} />
+      ) : null}
       <div className="app-main">
         <header className="top">
-          <button className="icon-btn burger" onClick={() => setMobileOpen(true)} aria-label="Open navigation">
+          <button
+            className="icon-btn burger"
+            onClick={() => setMobileOpen(true)}
+            aria-label="Open navigation"
+          >
             <Icon.Menu />
           </button>
           <WorkspaceSwitcher current={nav} />
           <nav className="crumbs" aria-label="Breadcrumb">
             {crumbs.map((crumb, i) => (
-              <span className={`crumb ${i < crumbs.length - 1 ? 'hide-sm' : ''}`} key={`${crumb.label}-${i}`}>
+              <span
+                className={`crumb ${i < crumbs.length - 1 ? 'hide-sm' : ''}`}
+                key={`${crumb.label}-${i}`}
+              >
                 <span className="slash">/</span>
                 {crumb.to && i < crumbs.length - 1 ? (
                   <Link to={crumb.to}>{crumb.label}</Link>
@@ -457,7 +619,11 @@ export function Frame({
             ))}
           </nav>
           <span className="grow" />
-          <button className="search-btn" onClick={() => setSearching(true)} aria-label="Search (Ctrl+K)">
+          <button
+            className="search-btn"
+            onClick={() => setSearching(true)}
+            aria-label="Search (Ctrl+K)"
+          >
             <Icon.Search size={15} />
             <span className="hide-sm">Search…</span>
             <kbd className="hide-sm">Ctrl K</kbd>
@@ -465,9 +631,30 @@ export function Frame({
           <Notifications />
           <UserMenu />
         </header>
-        <main className="content">{children}</main>
+        <main className="content">
+          {match ? (
+            children
+          ) : (
+            <motion.div
+              key={location.pathname}
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.2, ease: 'easeOut' }}
+            >
+              {children}
+            </motion.div>
+          )}
+        </main>
       </div>
-      {searching ? <CommandPalette project={nav} onClose={() => setSearching(false)} /> : null}
+      <AnimatePresence>
+        {searching ? (
+          <CommandPalette
+            key="palette"
+            project={nav}
+            onClose={() => setSearching(false)}
+          />
+        ) : null}
+      </AnimatePresence>
     </div>
   )
 }

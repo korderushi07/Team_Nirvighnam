@@ -16,6 +16,7 @@ import redis
 import requests
 
 import deploys
+import olostep
 import settings as S
 
 READ, SAFE, APPROVAL, FORBIDDEN, META = "read", "safe", "approval", "forbidden", "meta"
@@ -99,6 +100,18 @@ TOOL_SPECS = [
          "next_steps_for_operator": {"type": "string"}},
          ["outcome", "root_cause", "summary"])},
 ]
+
+if S.OLOSTEP_API_KEY:
+    TOOL_SPECS.extend([
+        {"name": "olostep_answer", "tier": READ,
+         "description": "Look up general, public vendor documentation with Olostep. Do not include project logs, code, "
+                        "customer data, internal URLs, service names, or secrets in the question.",
+         "parameters": _obj({"question": {"type": "string", "description": "A general public documentation question, max 500 characters"}}, ["question"])},
+        {"name": "olostep_scrape", "tier": READ,
+         "description": "Read a public documentation page with Olostep. Use only public vendor documentation URLs; "
+                        "never submit internal URLs or private project data.",
+         "parameters": _obj({"url": {"type": "string", "description": "Public HTTP(S) documentation URL"}}, ["url"])},
+    ])
 
 WHY_ARG = {"type": "string", "description": "One sentence (max 200 chars): your current hypothesis and what this call will test."}
 for _s in TOOL_SPECS:  # every tool asks for a 'why' first, so the reasoning shows up in the timeline (F18)
@@ -307,6 +320,12 @@ class Toolbox:
             out["diff_latest_vs_previous"] = {"from_version": nums[-2], "to_version": nums[-1],
                                               "changes": deploys.diff(prev, deploys.get_version(S.CONFIG_DIR, service, nums[-1]))}
         return out
+
+    def olostep_answer(self, question):
+        return olostep.answer(question)
+
+    def olostep_scrape(self, url):
+        return olostep.scrape(url)
 
     # ------------------------------------------------------------------ action tools
     def restart_service(self, service):

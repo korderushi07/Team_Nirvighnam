@@ -2,6 +2,7 @@
 
 import requests
 
+from project_guards import probe_url_problem
 import settings as S
 
 API_BASE = "https://api.olostep.com/v1"
@@ -77,7 +78,12 @@ def answer(question):
 def scrape(url):
     if not isinstance(url, str):
         return _failure("url must be text")
+    if not S.OLOSTEP_API_KEY:
+        return _failure("not configured")
     url = url[:MAX_STRING]
+    problem = probe_url_problem(url)
+    if problem:
+        return _failure(f"URL is not allowed: {problem}")
     response = _post("scrapes", {"url_to_scrape": url, "formats": ["markdown"]})
     if not response["ok"]:
         return response

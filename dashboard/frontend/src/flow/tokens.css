@@ -1,0 +1,178 @@
+/*
+ * Nirvighnam design tokens: the one place colours, type, spacing, radii and motion are defined.
+ * Everything is scoped under .nv. flow.css and app.css only read these variables.
+ *
+ * Light is the default theme. Dark is kept as an opt-in toggle.
+ * Status colours: --ok / --bad / --warn / --info are for dots, fills and chart marks.
+ * Text uses the -fg variants, which stay readable on white and on the -bg tints.
+ */
+
+.nv {
+  /* ---- surfaces */
+  --bg: #ffffff; /* main background */
+  --bg-2: #fafafa; /* secondary background */
+  --card: #ffffff;
+  --subtle: #f5f5f5; /* subtle surface: code, kbd, wells */
+  --hover: #f3f4f6;
+  --selected: #f1f1f1;
+
+  /* ---- borders */
+  --line: #e5e5e5; /* primary border */
+  --line-soft: #eeeeee; /* secondary border: table row dividers */
+  --line-2: #d4d4d4; /* strong border: controls */
+  --focus: #171717;
+
+  /* ---- text */
+  --text: #171717;
+  --text-2: #525252;
+  --text-3: #737373;
+  --text-4: #a3a3a3;
+  --inv: #171717; /* primary button surface */
+  --on-inv: #ffffff;
+  --brand: #171717;
+  --brand-strong: #000000;
+  --brand-soft: #f1f1f1;
+
+  /* ---- status (fills / dots / marks) */
+  --ok: #16c784;
+  --bad: #ef4444;
+  --warn: #eab308;
+  --info: #3b82f6;
+  /* ---- status (text) */
+  --ok-fg: #067647;
+  --bad-fg: #b42318;
+  --warn-fg: #a16207;
+  --info-fg: #1d4ed8;
+  /* ---- status (tints) */
+  --ok-bg: #ecfdf3;
+  --bad-bg: #fef2f2;
+  --warn-bg: #fefce8;
+  --info-bg: #eff6ff;
+
+  /* ---- elevation: borders first, shadows only for floating layers */
+  --shadow: 0 0 0 1px var(--line);
+  --shadow-pop:
+    0 0 0 1px var(--line), 0 4px 12px rgba(0, 0, 0, 0.06),
+    0 12px 32px rgba(0, 0, 0, 0.06);
+  --overlay: rgba(0, 0, 0, 0.32);
+
+  /* ---- type */
+  --sans:
+    Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --mono:
+    'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --fs-title: 26px; /* page title, 600 */
+  --fs-section: 18px; /* section heading, 600 */
+  --fs-card: 14px; /* card heading, 600 */
+  --fs-body: 13px;
+  --fs-nav: 13px; /* 500 */
+  --fs-meta: 12px;
+  --fs-label: 11px; /* 500 */
+  --fs-log: 12px;
+
+  /* ---- spacing (8px system) */
+  --s-1: 4px;
+  --s-2: 8px;
+  --s-3: 12px;
+  --s-4: 16px;
+  --s-5: 20px;
+  --s-6: 24px;
+  --s-8: 32px;
+  --s-10: 40px;
+  --s-12: 48px;
+
+  /* ---- radii */
+  --r-sm: 5px;
+  --r-ctl: 7px; /* buttons, inputs */
+  --r-card: 9px;
+  --r-lg: 12px; /* dialogs */
+  --r-pill: 999px;
+
+  /* ---- layout */
+  --side-w: 248px;
+  --top-h: 60px;
+  --page-pad: 32px;
+  --radius: var(--r-card);
+
+  /* ---- motion */
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --t-fast: 0.15s;
+  --t-base: 0.2s;
+
+  min-height: 100vh;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--sans);
+  font-size: var(--fs-body);
+  line-height: 1.5;
+  font-feature-settings: 'cv11', 'ss01';
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Dark tokens. Also pinned on the landing page's dark art-directed bands so they read the same in either theme. */
+.nv[data-theme='dark'],
+.nv .landing .nv-hero,
+.nv .landing .control-section {
+  --bg: #0a0a0a;
+  --bg-2: #0e0e0e;
+  --card: #0f0f0f;
+  --subtle: #161616;
+  --hover: #1a1a1a;
+  --selected: #1f1f1f;
+  --line: #262626;
+  --line-soft: #1f1f1f;
+  --line-2: #3a3a3a;
+  --focus: #ededed;
+  --text: #ededed;
+  --text-2: #a3a3a3;
+  --text-3: #8a8a8a;
+  --text-4: #5c5c5c;
+  --inv: #ededed;
+  --on-inv: #0a0a0a;
+  --brand: #ededed;
+  --brand-strong: #ffffff;
+  --brand-soft: #1f1f1f;
+  --ok: #16c784;
+  --bad: #f05252;
+  --warn: #eab308;
+  --info: #3b82f6;
+  --ok-fg: #3dd68c;
+  --bad-fg: #ff6b6b;
+  --warn-fg: #f5c542;
+  --info-fg: #60a5fa;
+  --ok-bg: rgba(22, 199, 132, 0.1);
+  --bad-bg: rgba(239, 68, 68, 0.1);
+  --warn-bg: rgba(234, 179, 8, 0.1);
+  --info-bg: rgba(59, 130, 246, 0.1);
+  --shadow-pop: 0 0 0 1px var(--line), 0 12px 32px rgba(0, 0, 0, 0.5);
+  --overlay: rgba(0, 0, 0, 0.6);
+}
+
+@media (max-width: 1024px) {
+  .nv {
+    --page-pad: 24px;
+  }
+}
+@media (max-width: 640px) {
+  .nv {
+    --page-pad: 16px;
+  }
+}
+
+/* Page canvas behind the app (overscroll, short pages) follows the theme. */
+html:has(.nv[data-theme='light']),
+html:has(.nv[data-theme='light']) body {
+  background: #ffffff;
+  color-scheme: light;
+}
+html:has(.nv[data-theme='dark']),
+html:has(.nv[data-theme='dark']) body {
+  background: #0a0a0a;
+  color-scheme: dark;
+}
+
+.nv .landing .bar,
+.nv .landing .nv-hero,
+.nv .landing .control-section {
+  color: var(--text);
+}

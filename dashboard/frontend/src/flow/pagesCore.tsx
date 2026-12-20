@@ -1,5 +1,7 @@
 /** Project pages: Overview, Incidents (+ detail), Activity, Settings. */
 import { useMemo, useState } from 'react'
+import { useMutation } from '@tanstack/react-query'
+import { agentApi } from '../lib/api'
 import { Link, useParams } from 'react-router-dom'
 import { formatTimestamp } from '../lib/format'
 import { CheckStrip, LatencyChart } from './charts'
@@ -469,6 +471,12 @@ export function ActivityPage() {
   const [kinds, setKinds] = useState<Set<ActivityKind>>(new Set())
   const [query, setQuery] = useState('')
   const [limit, setLimit] = useState(150)
+  const [olostepQuestion, setOlostepQuestion] = useState(
+    'Find the official Docker Compose documentation for health checks.',
+  )
+  const olostepLookup = useMutation({
+    mutationFn: agentApi.olostepAnswer,
+  })
   const counts = useMemo(() => {
     const c = Object.fromEntries(ACTIVITY_KINDS.map((k) => [k, 0])) as Record<ActivityKind, number>
     for (const e of view.activity) c[e.kind] += 1
@@ -489,9 +497,76 @@ export function ActivityPage() {
   return (
     <div className="page">
       <SectionHead
-        title="Activity"
+        title="Activity log"
         desc="Everything the agent observed, thought, called and decided, newest first. Expand an event for its input and result."
       />
+      <Panel title="Olostep live lookup" icon={<Icon.Search size={15} />}>
+        <p className="dim small olostep-help">
+          Run a public documentation query to demonstrate the integration. Only this query is sent to Olostep; do not include
+          private logs, source code, customer data, or secrets.
+        </p>
+        <form
+          className="olostep-form"
+          onSubmit={(event) => {
+            event.preventDefault()
+            const trimmed = olostepQuestion.trim()
+            if (trimmed) olostepLookup.mutate(trimmed)
+          }}
+        >
+          <input
+            className="input"
+            aria-label="Public documentation question"
+            value={olostepQuestion}
+            maxLength={500}
+            onChange={(event) => setOlostepQuestion(event.target.value)}
+          />
+          <button
+            className="btn primary"
+            type="submit"
+            disabled={!olostepQuestion.trim() || olostepLookup.isPending}
+          >
+            <Icon.Search size={14} />
+            {olostepLookup.isPending ? 'Searching…' : 'Ask Olostep'}
+          </button>
+        </form>
+        {olostepLookup.isError ? (
+          <p className="bad small olostep-error" role="alert">
+            {olostepLookup.error.message}
+          </p>
+        ) : null}
+        {olostepLookup.data ? (
+          olostepLookup.data.ok ? (
+            <div className="olostep-result" aria-live="polite">
+              <b>Answer</b>
+              {typeof olostepLookup.data.data === 'string' ? (
+                <p>{olostepLookup.data.data}</p>
+              ) : (
+                <pre>{JSON.stringify(olostepLookup.data.data, null, 2)}</pre>
+              )}
+              {olostepLookup.data.sources.length ? (
+                <>
+                  <b>Sources</b>
+                  <ul>
+                    {olostepLookup.data.sources
+                      .filter((source) => /^https?:\/\//i.test(source))
+                      .map((source) => (
+                        <li key={source}>
+                          <a href={source} target="_blank" rel="noreferrer">
+                            {source}
+                          </a>
+                        </li>
+                      ))}
+                  </ul>
+                </>
+              ) : null}
+            </div>
+          ) : (
+            <p className="bad small olostep-error" role="alert">
+              {olostepLookup.data.error ?? 'Olostep lookup failed.'}
+            </p>
+          )
+        ) : null}
+      </Panel>
       <div className="filters">
         <div className="chips" role="group" aria-label="Event types">
           <button className={`chip ${kinds.size === 0 ? 'on' : ''}`} onClick={() => setKinds(new Set())}>

@@ -49,3 +49,4 @@ GEMINI_API_KEY = E("GEMINI_API_KEY", "").strip()
 if GEMINI_API_KEY == "REPLACE_ME":                   # untouched placeholder from .env.example = no key
     GEMINI_API_KEY = ""
 GEMINI_MODEL = E("GEMINI_MODEL", "") or "gemini-2.5-flash"
+OLOSTEP_API_KEY = E("OLOSTEP_API_KEY", "").strip()

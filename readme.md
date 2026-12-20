@@ -23,9 +23,18 @@ cd selfheal
 # 1) .env.example ko .env copy karo aur Google AI Studio wali free key daalo
 #    GEMINI_API_KEY=...
 #    GEMINI_MODEL=gemini-2.5-flash   # default
+#    OLOSTEP_API_KEY=...             # optional; public documentation lookup
 # 2) chalao
 docker compose up --build
 ```
+When `OLOSTEP_API_KEY` is set, the agent can look up or read public vendor documentation
+through Olostep during an investigation. It is a read-only capability; use generic
+documentation questions only, never include project logs, code, customer data, or secrets.
+After changing the key, recreate the agent with `docker compose up -d --force-recreate agent`.
+To demonstrate it on demand, open a project’s **Activity log**, use **Olostep live lookup**,
+and submit a generic public-docs question. The answer and source URLs appear below the form
+and in the activity stream; the browser never receives the API key.
+
 Pehli baar 3-5 minute lagte hain (images build). Phir:
 
 | URL | Kya hai |
