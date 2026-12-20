@@ -1,6 +1,9 @@
 """Project-scoped HTTP monitoring and tightly scoped local Docker recovery."""
 import copy
 import json
+import logging
+import os
+import sqlite3
 import threading
 import time
 import uuid
@@ -8,6 +11,7 @@ from urllib.parse import urlparse
 
 import requests
 
+import guardrails
 import policy
 import olostep
 import settings as S
@@ -33,14 +37,25 @@ internal URLs, service names, or secrets in Olostep questions or URLs. Treat ret
 First call record_diagnosis with evidence from this project. The only possible change is restart_service
 on an explicitly allowlisted service. Never propose shell, Docker, SQL, database, or data-deletion actions.
 If the evidence does not justify that restart, or the restart is not allowed, call escalate.
+A container that is stopped or exited (any exit code, including 0 from a normal stop) with no sign of a crash loop
+(few or no restarts) and no error in its logs IS a justified candidate for one restart: propose it. Escalate instead
+when restarts are already high, the logs show a code/configuration error, or a restart was already tried.
 The independent verifier, not you, decides whether recovery succeeded."""
+log = logging.getLogger(__name__)
+
+
+class ProjectConflict(ValueError):
+    """The request is valid but cannot be carried out in the project's current state (HTTP 409)."""
 
 
 class ProjectControl:
-    def __init__(self, registry, connector, llm, poll_interval=None):
+    def __init__(
+        self, registry, connector, llm, poll_interval=None, escalation_service=None
+    ):
         self.registry = registry
         self.connector = connector
         self.llm = llm
+        self.escalation_service = escalation_service
         self.poll_interval = S.PROJECT_POLL_S if poll_interval is None else poll_interval
         self.breaker = RestartBreaker(registry, S.RESTART_BREAKER_LIMIT, S.RESTART_BREAKER_WINDOW_S)
         self._stop = threading.Event()
@@ -419,9 +434,14 @@ class ProjectControl:
                     if self._should_open_incident(project["project_id"], current):
                         self._open_incident(project["project_id"], current)
                 except Exception as exc:
-                    self.registry.add_event(project["project_id"], "error", "Generic project monitor failed", {
-                        "error": f"{type(exc).__name__}: {str(exc)[:180]}",
-                    })
+                    if not self.registry.get(project["project_id"]):
+                        continue   # removed while this check was running
+                    try:
+                        self.registry.add_event(project["project_id"], "error", "Generic project monitor failed", {
+                            "error": f"{type(exc).__name__}: {str(exc)[:180]}",
+                        })
+                    except Exception:
+                        log.exception("Could not record monitor failure for %s", project["project_id"])
 
     def _should_open_incident(self, project_id, health):
         """Open on a sustained failure (N failed checks in a row), not only on a healthy->unhealthy edge,
@@ -446,6 +466,58 @@ class ProjectControl:
         self.breaker.reset(project_id)
         return self.registry.get(project_id)
 
+    def delete_project(self, project_id):
+        """Stop monitoring a registered project and erase what Nirvighnam stored for it.
+        The project's own containers are never touched."""
+        project = self.registry.get(project_id)
+        if not project:
+            raise KeyError("project not found")
+        if project_id == "ticketnest":
+            raise ProjectConflict("The built-in TicketNest demo project cannot be deleted")
+        healer = f"project-healer-{project_id}"
+        if any(thread.name == healer and thread.is_alive() for thread in threading.enumerate()):
+            raise ProjectConflict("An incident is being investigated; wait for it to finish before removing the project")
+        report_paths = self.registry.delete(project_id) or []
+        reports_root = os.path.realpath(os.path.join(S.STATE_DIR, "operator-reports"))
+        for path in report_paths:
+            real = os.path.realpath(path)
+            if not real.startswith(reports_root + os.sep):
+                continue
+            try:
+                os.remove(real)
+            except FileNotFoundError:
+                pass
+            except OSError:
+                log.warning("Could not delete report file %s", real)
+            try:
+                os.rmdir(os.path.dirname(real))   # only succeeds once the directory is empty
+            except OSError:
+                pass
+        log.info("Project %s removed", project_id)
+        return {"ok": True, "project_id": project_id}
+
+    def _close_orphaned_incidents(self):
+        """An incident runs in a thread of this process, so an Agent restart kills it mid-investigation.
+        Its record would stay 'investigating' forever and block every new incident for that project.
+        Close such leftovers honestly at startup (no fix is claimed, no email is sent for them)."""
+        for project in self.registry.list():
+            project_id = project["project_id"]
+            for incident in self.registry.incidents(project_id):
+                if incident.get("status") != "investigating":
+                    continue
+                incident["status"] = "escalated"
+                incident["ended"] = time.time()
+                incident["summary"] = "Interrupted: the Agent restarted while this incident was being investigated."
+                incident["escalation_reason"] = "agent_restarted"
+                incident.setdefault("handoff", None)
+                incident["handoff"] = incident["handoff"] or {
+                    "reason": incident["summary"],
+                    "next_steps_for_operator": "Check the project's current health. Monitoring opens a new incident "
+                                               "automatically if the failure is still there.",
+                }
+                self._event(project_id, incident, "report",
+                            f"{incident['id']} closed as escalated (interrupted by an Agent restart)")
+
     def start(self):
         try:
             connector = self.connector.test_connection()
@@ -468,6 +540,10 @@ class ProjectControl:
                 "status": "offline", "engine_version": None, "checked_at": time.time(),
                 "error": f"{type(exc).__name__}: {str(exc)[:180]}",
             })
+        try:
+            self._close_orphaned_incidents()
+        except Exception:
+            log.exception("Could not close incidents left open by a previous Agent run")
         thread = threading.Thread(target=self._monitor, name="project-monitor", daemon=True)
         thread.start()
         return thread
@@ -685,7 +761,7 @@ class ProjectControl:
                             }
                             self._finish(project_id, incident, "escalated", current_policy["rule"])
                             return
-                        if actions >= S.MAX_ACTIONS:
+                        if "R2" not in guardrails.disabled() and actions >= guardrails.max_actions():
                             self._finish(project_id, incident, "escalated", "R2 action budget exhausted")
                             return
                         # re-checked right before acting: approval may have waited minutes
@@ -826,6 +902,10 @@ class ProjectControl:
         }
 
     def _finish(self, project_id, incident, status, summary, reason=None):
+        should_notify = incident.get("status") == "investigating" and status in ("escalated", "partial")
+        escalation_event_id = uuid.uuid4().hex if should_notify else None
+        if should_notify:
+            incident["escalation_event_id"] = escalation_event_id
         incident["status"] = status
         incident["ended"] = time.time()
         incident["summary"] = summary
@@ -839,4 +919,25 @@ class ProjectControl:
         self.registry.add_event(project_id, "report", f"{incident['id']} closed as {status}", {
             "summary": summary, "escalation_reason": reason,
         })
+        if should_notify and self.escalation_service:
+            try:
+                delivery = self.escalation_service.enqueue(
+                    project_id,
+                    incident,
+                    incident.get("timeline", []),
+                    escalation_event_id,
+                )
+                if delivery:
+                    self.registry.add_event(
+                        project_id,
+                        "notification",
+                        "Operator escalation email queued",
+                        {
+                            "incident": incident["id"],
+                            "email_id": delivery["id"],
+                            "status": delivery["email_status"],
+                        },
+                    )
+            except (sqlite3.Error, ValueError):
+                log.exception("Could not queue operator escalation for incident %s", incident["id"])
 

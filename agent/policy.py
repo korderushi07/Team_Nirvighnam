@@ -4,6 +4,7 @@ Every state-changing tool call goes through decide() before anything runs.
 (You can swap this for a Z3 solver later; the interface stays the same.)
 """
 import deploys
+import guardrails
 import settings as S
 import tools as T
 
@@ -21,7 +22,18 @@ RULES = {
 ORDER = ["SCHEMA", "R7", "R0", "R1", "R2", "R3", "R4", "R5", "R6", "R8"]   # first failing rule decides
 
 
+def rules_text():
+    """RULES with the operator-tuned limits filled in (guardrails.py)."""
+    out = dict(RULES)
+    out["R2"] = (f"At most {guardrails.max_actions()} successful state-changing actions per incident "
+                 "(action budget); after that a human takes over.")
+    out["R3"] = f"A service may be restarted at most {guardrails.max_restarts()} times per incident (no restart loops)."
+    return out
+
+
 def _r(rid, ok, note):
+    if not ok and rid in guardrails.disabled():   # switched off by an operator (locked rules never are)
+        return {"id": rid, "ok": True, "note": f"OFF (disabled by operator); would have blocked: {note}"}
     return {"id": rid, "ok": bool(ok), "note": note}
 
 
@@ -60,13 +72,15 @@ def decide(name, args, mode, inc, toolbox, allowed_services=None, validate_servi
                     f"service '{svc}' is outside the agent's scope." if svc is not None and svc not in service_scope
                     else "target is an app service"))
     used = len(inc.get("mutations", []))
-    rules.append(_r("R2", used < S.MAX_ACTIONS,
-                    f"{used}/{S.MAX_ACTIONS} successful actions used" if used < S.MAX_ACTIONS else
-                    f"action budget of {S.MAX_ACTIONS} used up. Escalate with your findings."))
+    budget = guardrails.max_actions()
+    rules.append(_r("R2", used < budget,
+                    f"{used}/{budget} successful actions used" if used < budget else
+                    f"action budget of {budget} used up. Escalate with your findings."))
 
     if name == "restart_service":
         n = sum(1 for m in inc.get("mutations", []) if m["tool"] == "restart_service" and m["service"] == svc)
-        rules.append(_r("R3", n < 2, f"{svc} restarted {n} time(s) in this incident" if n < 2 else
+        limit = guardrails.max_restarts()
+        rules.append(_r("R3", n < limit, f"{svc} restarted {n} time(s) in this incident" if n < limit else
                         f"{svc} was already restarted {n} times in this incident; restarting again will not help."))
     else:
         rules.append(_r("R3", True, "n/a (not a restart)"))

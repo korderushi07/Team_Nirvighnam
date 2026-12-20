@@ -3673,3 +3673,143 @@
     animation: none;
   }
 }
+
+.nv .email-escalation-banner {
+  display: grid;
+  gap: 4px;
+  margin-bottom: 12px;
+  padding: 12px 14px;
+  border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent);
+  border-radius: var(--r-card);
+  background: var(--warn-bg);
+  color: var(--warn-fg);
+}
+.nv .email-escalation-banner span {
+  color: var(--text-2);
+}
+.nv .email-delivery {
+  display: grid;
+  gap: 10px;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+.nv .email-delivery-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.nv .email-delivery-fields {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+.nv .email-delivery-fields a {
+  color: var(--info-fg);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.nv .email-delivery-error {
+  color: var(--bad-fg);
+}
+
+/* ------------------------------------------------------------------ project remove button */
+.nv .pcard-wrap,
+.nv .prow-wrap {
+  position: relative;
+}
+.nv .pcard-wrap {
+  display: flex;
+  flex-direction: column;
+}
+.nv .pcard-wrap > .pcard {
+  flex: 1;
+}
+.nv .pcard-wrap .pcard-foot {
+  padding-right: 34px;
+}
+.nv .prow-wrap .prow {
+  padding-right: 52px;
+  border-bottom: 1px solid var(--line);
+}
+.nv .prow-wrap:last-child .prow {
+  border-bottom: 0;
+}
+.nv .premove {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-2);
+  cursor: pointer;
+  opacity: 0.55;
+  transition:
+    opacity 0.12s,
+    color 0.12s,
+    background 0.12s,
+    border-color 0.12s;
+}
+.nv .pcard-wrap .premove {
+  right: 12px;
+  bottom: 12px;
+}
+.nv .prow-wrap .premove {
+  right: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+}
+.nv .pcard-wrap:hover .premove,
+.nv .prow-wrap:hover .premove,
+.nv .premove:focus-visible {
+  opacity: 1;
+}
+.nv .premove:hover:not(:disabled) {
+  color: var(--bad-fg);
+  background: color-mix(in srgb, var(--bad) 10%, transparent);
+  border-color: color-mix(in srgb, var(--bad) 35%, var(--line));
+}
+.nv .premove:disabled {
+  cursor: progress;
+  opacity: 0.4;
+}
+
+/* ------------------------------------------------------------------ guardrails editor */
+.nv .panel .rule.rule-edit {
+  grid-template-columns: 34px 1fr auto;
+  align-items: center;
+}
+.nv .rule.rule-off > span:not(.rule-lock) {
+  opacity: 0.55;
+}
+.nv .rule-limit {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: 8px;
+  color: var(--text-2);
+}
+.nv .rule-limit .input {
+  width: auto;
+  padding: 2px 6px;
+  height: auto;
+}
+.nv .rule-lock {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.nv .rule-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.nv .rule-actions .dim {
+  margin-right: auto;
+}

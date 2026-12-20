@@ -48,7 +48,7 @@ def config():
     return CONFIG
 
 
-@app.api_route("/api/{target}/{path:path}", methods=["GET", "POST", "PUT"])
+@app.api_route("/api/{target}/{path:path}", methods=["GET", "POST", "PUT", "DELETE"])
 async def proxy(target: str, path: str, request: Request):
     base = UPSTREAM.get(target)
     if not base:

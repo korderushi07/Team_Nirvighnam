@@ -3,6 +3,31 @@ export type AgentMode = 'shadow' | 'approval' | 'autonomous'
 export type IncidentStatus =
   'investigating' | 'recovered' | 'partial' | 'escalated'
 
+export type EmailDeliveryStatus = 'PENDING' | 'PROCESSING' | 'SENT' | 'FAILED'
+
+export type EmailDelivery = {
+  id: string
+  project_id: string
+  incident_id: string
+  escalation_event_id: string
+  parent_id: string | null
+  recipient_email: string
+  subject: string
+  email_status: EmailDeliveryStatus
+  trigger_reason: string
+  pdf_filename: string | null
+  csv_filename: string | null
+  triggered_at: number
+  sent_at: number | null
+  failure_stage: string | null
+  failure_reason: string | null
+  report_error: string | null
+  delivery_error: string | null
+  attempt_number: number
+  created_at: number
+  updated_at: number
+}
+
 export type ContainerStatus = {
   state: string
   restarts?: number
@@ -72,7 +97,20 @@ export type AgentState = {
     deadline: number
   } | null
   policy_rules: Record<string, string>
+  guardrails?: Guardrails
   watcher: { symptom: string | null; error: string | null }
+}
+
+export type GuardrailsUpdate = {
+  disabled: string[]
+  max_actions: number
+  max_restarts: number
+}
+
+export type Guardrails = GuardrailsUpdate & {
+  locked: string[]
+  editable: string[]
+  limits: { max_actions: [number, number]; max_restarts: [number, number] }
 }
 
 export type AgentEvent = {

@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 import { Ago, EmptyState, ErrorState, LoadingState, Pill, SearchInput, TabBar } from './kit'
 import { Frame } from './shell'
 import { Icon } from './ui'
-import { useWorkspace, type WorkspaceProject } from './workspace'
+import { confirmRemoveProject, useRemoveProject, useWorkspace, type WorkspaceProject } from './workspace'
 
 type Filter = 'all' | 'healthy' | 'attention' | 'setup'
 const VIEW_KEY = 'nv.projects.view'
@@ -24,70 +24,102 @@ function hostOf(url: string) {
   }
 }
 
+function RemoveButton({ p }: { p: WorkspaceProject }) {
+  const remove = useRemoveProject()
+  const onClick = () => {
+    if (!confirmRemoveProject(p.name, p.kind)) return
+    remove.mutate(
+      { id: p.id, kind: p.kind },
+      {
+        onError: (err) =>
+          window.alert(`Could not remove ${p.name}: ${err instanceof Error ? err.message : 'unknown error'}`),
+      },
+    )
+  }
+  return (
+    <button
+      type="button"
+      className="premove"
+      onClick={onClick}
+      disabled={remove.isPending}
+      aria-label={`Remove ${p.name}`}
+      title={remove.isPending ? 'Removing…' : 'Remove project'}
+    >
+      <Icon.Trash size={14} />
+    </button>
+  )
+}
+
 function ProjectCard({ p }: { p: WorkspaceProject }) {
   return (
-    <Link to={target(p)} className="pcard">
-      <div className="pcard-top">
-        <span className="project-icon">{p.name.charAt(0).toUpperCase()}</span>
-        <div className="pcard-id">
-          <b className="trunc">{p.name}</b>
-          <span className="mono dim trunc">{hostOf(p.url)}</span>
+    <div className="pcard-wrap">
+      <Link to={target(p)} className="pcard">
+        <div className="pcard-top">
+          <span className="project-icon">{p.name.charAt(0).toUpperCase()}</span>
+          <div className="pcard-id">
+            <b className="trunc">{p.name}</b>
+            <span className="mono dim trunc">{hostOf(p.url)}</span>
+          </div>
+          <Pill tone={p.tone} live={p.tone === 'warn' && p.setupDone}>
+            {p.status}
+          </Pill>
         </div>
-        <Pill tone={p.tone} live={p.tone === 'warn' && p.setupDone}>
-          {p.status}
-        </Pill>
-      </div>
-      <div className="pcard-stats">
-        <div>
-          <span className="dim">Services</span>
-          <b>{p.services == null ? '–' : `${p.healthyServices}/${p.services}`}</b>
+        <div className="pcard-stats">
+          <div>
+            <span className="dim">Services</span>
+            <b>{p.services == null ? '–' : `${p.healthyServices}/${p.services}`}</b>
+          </div>
+          <div>
+            <span className="dim">Active incidents</span>
+            <b className={p.activeIncidents ? 'warn' : ''}>{p.activeIncidents ?? '–'}</b>
+          </div>
+          <div>
+            <span className="dim">Mode</span>
+            <b>{p.mode ?? '–'}</b>
+          </div>
         </div>
-        <div>
-          <span className="dim">Active incidents</span>
-          <b className={p.activeIncidents ? 'warn' : ''}>{p.activeIncidents ?? '–'}</b>
+        <div className="pcard-foot">
+          <span className="dim">{p.environment}</span>
+          <span className="grow" />
+          <span className="dim small">
+            {p.lastActivity ? (
+              <>
+                Active <Ago ts={p.lastActivity} />
+              </>
+            ) : p.setupDone ? (
+              'No activity yet'
+            ) : (
+              'Continue setup →'
+            )}
+          </span>
         </div>
-        <div>
-          <span className="dim">Mode</span>
-          <b>{p.mode ?? '–'}</b>
-        </div>
-      </div>
-      <div className="pcard-foot">
-        <span className="dim">{p.environment}</span>
-        <span className="grow" />
-        <span className="dim small">
-          {p.lastActivity ? (
-            <>
-              Active <Ago ts={p.lastActivity} />
-            </>
-          ) : p.setupDone ? (
-            'No activity yet'
-          ) : (
-            'Continue setup →'
-          )}
-        </span>
-      </div>
-      {p.error ? <div className="pcard-err bad-t small">{p.error}</div> : null}
-    </Link>
+        {p.error ? <div className="pcard-err bad-t small">{p.error}</div> : null}
+      </Link>
+      <RemoveButton p={p} />
+    </div>
   )
 }
 
 function ProjectRow({ p }: { p: WorkspaceProject }) {
   return (
-    <Link to={target(p)} className="prow">
-      <span className="project-icon sm">{p.name.charAt(0).toUpperCase()}</span>
-      <span className="prow-id">
-        <b className="trunc">{p.name}</b>
-        <span className="mono dim trunc">{hostOf(p.url)}</span>
-      </span>
-      <Pill tone={p.tone}>{p.status}</Pill>
-      <span className="hide-sm dim">{p.environment}</span>
-      <span className="mono hide-sm">{p.services == null ? '–' : `${p.healthyServices}/${p.services} svc`}</span>
-      <span className={`mono ${p.activeIncidents ? 'warn' : 'dim'}`}>{p.activeIncidents ?? '–'} active</span>
-      <span className="hide-sm">
-        <Ago ts={p.lastActivity} fallback="–" />
-      </span>
-      <Icon.ChevronRight size={14} />
-    </Link>
+    <div className="prow-wrap">
+      <Link to={target(p)} className="prow">
+        <span className="project-icon sm">{p.name.charAt(0).toUpperCase()}</span>
+        <span className="prow-id">
+          <b className="trunc">{p.name}</b>
+          <span className="mono dim trunc">{hostOf(p.url)}</span>
+        </span>
+        <Pill tone={p.tone}>{p.status}</Pill>
+        <span className="hide-sm dim">{p.environment}</span>
+        <span className="mono hide-sm">{p.services == null ? '–' : `${p.healthyServices}/${p.services} svc`}</span>
+        <span className={`mono ${p.activeIncidents ? 'warn' : 'dim'}`}>{p.activeIncidents ?? '–'} active</span>
+        <span className="hide-sm">
+          <Ago ts={p.lastActivity} fallback="–" />
+        </span>
+        <Icon.ChevronRight size={14} />
+      </Link>
+      <RemoveButton p={p} />
+    </div>
   )
 }
 

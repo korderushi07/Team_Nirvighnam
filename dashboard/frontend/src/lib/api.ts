@@ -58,10 +58,27 @@ export const agentApi = {
     request<import('../types/api').IncidentDetail>(
       `/api/agent/incidents/${encodeURIComponent(id)}`,
     ),
+  incidentEmailHistory: (id: string) =>
+    request<import('../types/api').EmailDelivery[]>(
+      `/api/agent/incidents/${encodeURIComponent(id)}/email-history`,
+    ),
+  resendIncidentEmail: (incidentId: string, emailId: string) =>
+    request<import('../types/api').EmailDelivery>(
+      `/api/agent/incidents/${encodeURIComponent(incidentId)}/email-history/${encodeURIComponent(emailId)}/resend`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ confirmed: true }),
+      },
+    ),
   mode: (mode: import('../types/api').AgentMode) =>
     request<import('../types/api').ModeResponse>('/api/agent/mode', {
       method: 'POST',
       body: JSON.stringify({ mode }),
+    }),
+  guardrails: (body: import('../types/api').GuardrailsUpdate) =>
+    request<import('../types/api').Guardrails>('/api/agent/guardrails', {
+      method: 'PUT',
+      body: JSON.stringify(body),
     }),
   approval: (id: string, decision: 'approve' | 'deny') =>
     request<import('../types/api').ActionResponse>(
@@ -131,6 +148,16 @@ export function saveProjectToken(id: string, token: string): boolean {
   }
 }
 
+export function forgetProjectToken(id: string) {
+  volatileProjectTokens.delete(id)
+  try {
+    window.localStorage.removeItem(projectTokenKey(id))
+    window.sessionStorage.removeItem(projectTokenKey(id))
+  } catch {
+    // Storage disabled: nothing persisted.
+  }
+}
+
 function readProjectToken(id: string): string {
   const key = projectTokenKey(id)
   try {
@@ -187,6 +214,10 @@ export const projectApi = {
     ),
   get: (id: string) =>
     projectRequest<import('../types/api').ManagedProject>(id, ''),
+  remove: (id: string) =>
+    projectRequest<{ ok: boolean; project_id: string }>(id, '', {
+      method: 'DELETE',
+    }),
   verifyGitHub: (id: string) =>
     projectRequest<{
       status: string
@@ -241,6 +272,20 @@ export const projectApi = {
     projectRequest<import('../types/api').ProjectIncident>(
       id,
       `/incidents/${encodeURIComponent(incidentId)}`,
+    ),
+  incidentEmailHistory: (id: string, incidentId: string) =>
+    projectRequest<import('../types/api').EmailDelivery[]>(
+      id,
+      `/incidents/${encodeURIComponent(incidentId)}/email-history`,
+    ),
+  resendIncidentEmail: (id: string, incidentId: string, emailId: string) =>
+    projectRequest<import('../types/api').EmailDelivery>(
+      id,
+      `/incidents/${encodeURIComponent(incidentId)}/email-history/${encodeURIComponent(emailId)}/resend`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ confirmed: true }),
+      },
     ),
   investigate: (id: string) =>
     projectRequest<{ incident: string }>(id, '/investigate', {

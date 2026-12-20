@@ -1,3 +1,2 @@
 {"ts": 0, "service": "worker", "version": 1, "author": "ci", "note": "initial release"}
-{"ts": 1797735073.908607, "service": "worker", "version": 2, "author": "release-bot", "note": "Migrate worker to provider v2 endpoint"}
-{"ts": 1797735121.3220148, "service": "worker", "version": 3, "author": "self-healing-agent", "note": "rollback to v1"}
+{"ts": 1797747390.5318139, "service": "worker", "version": 2, "author": "release-bot", "note": "Migrate worker to provider v2 endpoint"}

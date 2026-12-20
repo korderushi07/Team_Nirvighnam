@@ -176,6 +176,25 @@ class ProjectIntegrationTests(unittest.TestCase):
         )
         self.assertEqual(authenticated.status_code, 200, authenticated.text)
 
+    def test_project_can_be_deleted_with_its_token_but_ticketnest_cannot(self):
+        from project_control import ProjectConflict
+        control = ProjectControl(self.registry, FakeProjectConnector(), llm=None)
+        client = TestClient(create_app(object(), control))
+        created = client.post("/projects", json=self.create_data()).json()
+        project_id = created["project"]["project_id"]
+        headers = {"X-Project-Token": created["project_token"]}
+        self.registry.add_event(project_id, "health", "check", {"ok": True})
+
+        self.assertEqual(client.delete(f"/projects/{project_id}").status_code, 401)
+        deleted = client.delete(f"/projects/{project_id}", headers=headers)
+        self.assertEqual(deleted.status_code, 200, deleted.text)
+        self.assertIsNone(self.registry.get(project_id))
+        self.assertEqual(self.registry.events(project_id), [])
+        self.assertEqual(client.get(f"/projects/{project_id}", headers=headers).status_code, 404)
+        with self.assertRaises(ProjectConflict):
+            control.delete_project("ticketnest")
+        self.assertIsNotNone(self.registry.get("ticketnest"))
+
 
 import time  # noqa: E402
 from unittest import mock  # noqa: E402

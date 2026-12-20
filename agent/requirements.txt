@@ -7,3 +7,4 @@ psycopg2-binary
 docker
 openai
 tzdata
+reportlab>=4.2,<5

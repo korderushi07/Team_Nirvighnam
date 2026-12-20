@@ -1,9 +1,10 @@
 /** Project pages: Overview, Incidents (+ detail), Activity, Settings. */
 import { useMemo, useState } from 'react'
-import { useMutation } from '@tanstack/react-query'
-import { agentApi } from '../lib/api'
-import { Link, useParams } from 'react-router-dom'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { agentApi, projectApi } from '../lib/api'
+import { Link, useNavigate, useParams } from 'react-router-dom'
 import { formatTimestamp } from '../lib/format'
+import type { EmailDelivery, IncidentStatus } from '../types/api'
 import { CheckStrip, LatencyChart } from './charts'
 import { IncidentBody } from './incidentUi'
 import {
@@ -35,6 +36,7 @@ import { IncidentCard, LegacyToolbar } from './Overview'
 import { useShell } from './ProjectLayout'
 import { SettingsTab } from './Tabs'
 import { Icon } from './ui'
+import { confirmRemoveProject, useRemoveProject } from './workspace'
 import { ActivityFeed, ActivityItem, duration, IncidentTable, KIND_META, ResourceUsage, ServiceTable } from './widgets'
 
 /* ------------------------------------------------------------------ overview */
@@ -434,6 +436,12 @@ export function IncidentDetailPage() {
               {incident.escalationReason ? <span className="tag">{incident.escalationReason}</span> : null}
             </Panel>
           ) : null}
+          <OperatorEmailHistory
+            incidentId={incident.id}
+            incidentStatus={incident.status}
+            projectId={view.id}
+            projectKind={view.kind}
+          />
           <Panel title="Timestamps" icon={<Icon.Clock size={15} />}>
             <div className="kvs">
               <KV label="Opened">{formatTimestamp(incident.started)}</KV>
@@ -450,6 +458,164 @@ export function IncidentDetailPage() {
         </Panel>
       ) : null}
     </div>
+  )
+}
+
+function OperatorEmailHistory({
+  incidentId,
+  incidentStatus,
+  projectId,
+  projectKind,
+}: {
+  incidentId: string
+  incidentStatus: IncidentStatus
+  projectId: string
+  projectKind: 'legacy' | 'managed'
+}) {
+  const { toast } = useShell()
+  const queryClient = useQueryClient()
+  const needsOperator = incidentStatus === 'escalated' || incidentStatus === 'partial'
+  const queryKey = ['incident-email-history', projectId, incidentId]
+  const history = useQuery({
+    queryKey,
+    queryFn: () =>
+      projectKind === 'managed'
+        ? projectApi.incidentEmailHistory(projectId, incidentId)
+        : agentApi.incidentEmailHistory(incidentId),
+    enabled: needsOperator,
+    refetchInterval: (query) => {
+      if (
+        query.state.data?.some(
+          (delivery) =>
+            delivery.email_status === 'PENDING' ||
+            delivery.email_status === 'PROCESSING',
+        )
+      )
+        return 1500
+      return needsOperator &&
+        !query.state.data?.length &&
+        Date.now() - query.state.dataUpdatedAt < 20_000
+        ? 1500
+        : false
+    },
+  })
+  const resend = useMutation({
+    mutationFn: (emailId: string) =>
+      projectKind === 'managed'
+        ? projectApi.resendIncidentEmail(projectId, incidentId, emailId)
+        : agentApi.resendIncidentEmail(incidentId, emailId),
+    onSuccess: async () => {
+      toast('Resend queued; delivery status will update here.')
+      await queryClient.invalidateQueries({ queryKey })
+    },
+  })
+  const deliveries = history.data ?? []
+
+  if (!needsOperator) return null
+
+  function confirmResend(delivery: EmailDelivery) {
+    const confirmed = window.confirm(
+      `Resend the report for incident ${incidentId} to ${delivery.recipient_email}?`,
+    )
+    if (confirmed) resend.mutate(delivery.id)
+  }
+
+  return (
+    <Panel title="Email Delivery History" icon={<Icon.Alert size={15} />}>
+      <div className="email-escalation-banner">
+        <b>Human intervention required</b>
+        <span>
+          Nirvighnam could not fully resolve this incident. Email delivery is
+          attempted automatically, and its status appears here; no manual send
+          action is required.
+        </span>
+      </div>
+      {history.isLoading ? <p className="dim">Loading email status…</p> : null}
+      {history.isError ? (
+        <p className="callout bad">
+          Could not load email history: {history.error.message}
+        </p>
+      ) : null}
+      {!history.isLoading && !history.isError && deliveries.length === 0 ? (
+        <p className="dim">
+          No email delivery record is available yet. The backend records the
+          automatic attempt when the incident enters this state.
+        </p>
+      ) : null}
+      {deliveries.map((delivery) => {
+        const tone =
+          delivery.email_status === 'SENT'
+            ? 'ok'
+            : delivery.email_status === 'FAILED'
+              ? 'bad'
+              : 'warn'
+        return (
+          <div className="email-delivery" key={delivery.id}>
+            <div className="email-delivery-head">
+              <Pill tone={tone}>{delivery.email_status}</Pill>
+              <span className="dim small">
+                Attempt {delivery.attempt_number} ·{' '}
+                {formatTimestamp(delivery.triggered_at)}
+              </span>
+              <span className="grow" />
+              {delivery.email_status !== 'PENDING' &&
+              delivery.email_status !== 'PROCESSING' ? (
+                <button
+                  type="button"
+                  className="btn sm"
+                  disabled={resend.isPending}
+                  onClick={() => confirmResend(delivery)}
+                >
+                  {resend.isPending ? 'Resending…' : 'Resend report'}
+                </button>
+              ) : null}
+            </div>
+            <div className="email-delivery-fields">
+              <span>
+                <b>Operator:</b>{' '}
+                <a href={`mailto:${delivery.recipient_email}`}>
+                  {delivery.recipient_email}
+                </a>
+              </span>
+              <span>
+                <b>Subject:</b> {delivery.subject}
+              </span>
+              <span>
+                <b>Trigger reason:</b> {delivery.trigger_reason}
+              </span>
+              <span>
+                <b>Attachments:</b>{' '}
+                {delivery.pdf_filename ?? 'Audit PDF not generated'} ·{' '}
+                {delivery.csv_filename ?? 'Incident CSV not generated'}
+              </span>
+              {delivery.sent_at ? (
+                <span>
+                  <b>SMTP accepted:</b> {formatTimestamp(delivery.sent_at)}
+                </span>
+              ) : null}
+              {delivery.failure_stage || delivery.failure_reason ? (
+                <span className="email-delivery-error">
+                  <b>Failure:</b>{' '}
+                  {delivery.failure_stage ? `${delivery.failure_stage} · ` : ''}
+                  {delivery.failure_reason ?? 'Reason not available'}
+                </span>
+              ) : null}
+              {delivery.email_status === 'SENT' ? (
+                <small className="dim">
+                  SENT means the SMTP server accepted the message; it does not
+                  confirm inbox delivery.
+                </small>
+              ) : null}
+            </div>
+          </div>
+        )
+      })}
+      {resend.isError ? (
+        <p className="callout bad">
+          Resend could not be queued: {resend.error.message}
+        </p>
+      ) : null}
+    </Panel>
   )
 }
 
@@ -631,6 +797,34 @@ export function ActivityPage() {
 
 /* ------------------------------------------------------------------ settings */
 
+function RemoveManagedProject({ projectId, name }: { projectId: string; name: string }) {
+  const navigate = useNavigate()
+  const [error, setError] = useState<string | null>(null)
+  const remove = useRemoveProject(() => navigate('/projects'))
+  const onRemove = () => {
+    if (!confirmRemoveProject(name, 'managed')) return
+    setError(null)
+    remove.mutate(
+      { id: projectId, kind: 'managed' },
+      { onError: (err) => setError(err instanceof Error ? err.message : 'Remove failed') },
+    )
+  }
+  return (
+    <Panel title="Danger zone" icon={<Icon.Gear size={15} />} className="danger">
+      <div className="setting">
+        <div>
+          <b>Remove project</b>
+          <p className="dim">Stops monitoring and forgets this project, its incidents and its access token.</p>
+          {error ? <p className="bad-t">{error}</p> : null}
+        </div>
+        <button className="btn sm bad" onClick={onRemove} disabled={remove.isPending}>
+          {remove.isPending ? 'Removing…' : 'Remove'}
+        </button>
+      </div>
+    </Panel>
+  )
+}
+
 export function SettingsPage() {
   const { managed, view } = useShell()
   if (managed) {
@@ -647,6 +841,7 @@ export function SettingsPage() {
             </Link>
           </div>
         </Panel>
+        <RemoveManagedProject projectId={view.id} name={managed.project.project_name} />
       </div>
     )
   }

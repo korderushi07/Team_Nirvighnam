@@ -8,12 +8,16 @@ The LLM does the reasoning and picks tools. Everything that matters for safety i
 import glob
 import hashlib
 import json
+import logging
 import os
+import sqlite3
 import threading
 import time
+import uuid
 
 import deploys
 import incident as report_mod
+import guardrails
 import policy
 import prompts
 import settings as S
@@ -22,6 +26,8 @@ import verify
 from events import EventLog
 from monitor import SymptomWatcher
 from tools import Toolbox
+
+log = logging.getLogger(__name__)
 
 
 def _short(obj, n=170):
@@ -39,9 +45,19 @@ def _code_hash():
 
 
 class Healer:
-    def __init__(self, infra, redis_client, llm, events: EventLog, monitor, canary):
+    def __init__(
+        self,
+        infra,
+        redis_client,
+        llm,
+        events: EventLog,
+        monitor,
+        canary,
+        escalation_service=None,
+    ):
         self.infra, self.r, self.llm, self.events = infra, redis_client, llm, events
         self.monitor, self.canary = monitor, canary
+        self.escalation_service = escalation_service
         self.tools = Toolbox(infra, redis_client, monitor)
         self.mode, self.mode_source = self._load_mode()
         self.busy = False
@@ -429,6 +445,10 @@ class Healer:
 
     # ------------------------------------------------------------------ finishing
     def _finish(self, inc, status, rep, reason=None):
+        should_notify = inc.get("status") == "investigating" and status in ("escalated", "partial")
+        escalation_event_id = uuid.uuid4().hex if should_notify else None
+        if should_notify:
+            inc["escalation_event_id"] = escalation_event_id
         inc["status"] = status
         inc["ended"] = time.time()
         inc["escalation_reason"] = reason if status == "escalated" else None
@@ -439,6 +459,29 @@ class Healer:
         inc["handoff"] = self._handoff(inc, status, rep, reason)
         inc["brief"] = report_mod.build_brief(inc, self.events.for_incident(inc["id"]))
         self.events.emit("report", f"{inc['id']} closed as {status.upper()}", {"brief": inc["brief"]}, inc["id"])
+        if should_notify and self.escalation_service:
+            try:
+                delivery = self.escalation_service.enqueue(
+                    "ticketnest",
+                    inc,
+                    self.events.for_incident(inc["id"]),
+                    escalation_event_id,
+                )
+                if delivery:
+                    self.events.emit(
+                        "notification",
+                        "Operator escalation email queued",
+                        {"email_id": delivery["id"], "status": delivery["email_status"]},
+                        inc["id"],
+                    )
+            except (sqlite3.Error, ValueError) as exc:
+                log.exception("Could not queue operator escalation for incident %s", inc["id"])
+                self.events.emit(
+                    "system",
+                    f"Operator escalation email could not be queued: {type(exc).__name__}",
+                    None,
+                    inc["id"],
+                )
         if status != "recovered":
             self.suppressed = True
         self.watcher.acknowledge()   # what is stranded now is in the report; only NEW symptoms open a new incident
@@ -579,6 +622,6 @@ class Healer:
             "approvals": [a for a in self.approvals.values() if a["status"] == "pending"],
             "approval_timeout_s": S.APPROVAL_TIMEOUT_S, "heal_max_attempts": S.HEAL_MAX_ATTEMPTS,
             "step_through": self.step_through, "pause": self.pause,
-            "policy_rules": policy.RULES,
+            "policy_rules": policy.rules_text(), "guardrails": guardrails.snapshot(),
             "watcher": {"symptom": self.watcher.symptom(), "error": self.watcher.last_error},
         }

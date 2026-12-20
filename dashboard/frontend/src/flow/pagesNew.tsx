@@ -44,7 +44,8 @@ import {
 } from './model'
 import { ModeSwitch } from './Overview'
 import { useShell } from './ProjectLayout'
-import { useStepModeMutation } from '../hooks/useAgent'
+import { useGuardrailsMutation, useStepModeMutation } from '../hooks/useAgent'
+import type { Guardrails, GuardrailsUpdate } from '../types/api'
 import { Dot, Icon } from './ui'
 import { ResourceUsage, ServiceTable } from './widgets'
 import type { Tone } from './incident'
@@ -276,6 +277,148 @@ function ManagedApprovals() {
   )
 }
 
+const LIMIT_OF: Record<string, 'max_actions' | 'max_restarts'> = {
+  R2: 'max_actions',
+  R3: 'max_restarts',
+}
+
+/** Guardrails list with an Edit mode: switch editable rules off/on and tune the R2/R3 limits.
+ *  The agent enforces the locks (R1, R7, R8) and the bounds again on the server. */
+function GuardrailsEditor({
+  rules,
+  guardrails,
+}: {
+  rules: Array<[string, string]>
+  guardrails: Guardrails | undefined
+}) {
+  const { toast } = useShell()
+  const save = useGuardrailsMutation()
+  const [draft, setDraft] = useState<GuardrailsUpdate | null>(null)
+  const editing = draft !== null && guardrails !== undefined
+  const off = new Set(editing ? draft.disabled : (guardrails?.disabled ?? []))
+
+  const start = () =>
+    guardrails &&
+    setDraft({
+      disabled: [...guardrails.disabled],
+      max_actions: guardrails.max_actions,
+      max_restarts: guardrails.max_restarts,
+    })
+
+  const toggle = (id: string) =>
+    draft &&
+    setDraft({
+      ...draft,
+      disabled: off.has(id)
+        ? draft.disabled.filter((r) => r !== id)
+        : [...draft.disabled, id],
+    })
+
+  const submit = () => {
+    if (!draft || !guardrails) return
+    const newlyOff = draft.disabled.filter((r) => !guardrails.disabled.includes(r))
+    if (
+      newlyOff.length &&
+      !window.confirm(
+        `Turn off ${newlyOff.join(', ')}? The agent will be able to act without ${
+          newlyOff.length === 1 ? 'that check' : 'those checks'
+        }. R1, R7 and R8 always stay on.`,
+      )
+    )
+      return
+    save.mutate(draft, {
+      onSuccess: () => {
+        setDraft(null)
+        toast('Guardrails saved. The agent uses them from its next action.')
+      },
+      onError: (e) => toast(e.message),
+    })
+  }
+
+  return (
+    <div className="stack">
+      <div className="rules">
+        {rules.map(([id, text]) => {
+          const locked = guardrails?.locked.includes(id) ?? true
+          const limitKey = LIMIT_OF[id]
+          const range = limitKey ? guardrails?.limits[limitKey] : undefined
+          return (
+            <div className={`rule${editing ? ' rule-edit' : ''}${off.has(id) ? ' rule-off' : ''}`} key={id}>
+              <span className="mono">{id}</span>
+              <span className="dim">
+                {text}
+                {!editing && off.has(id) ? (
+                  <>
+                    {' '}
+                    <Pill tone="bad">Off</Pill>
+                  </>
+                ) : null}
+                {editing && limitKey && range && !off.has(id) ? (
+                  <label className="rule-limit">
+                    Limit{' '}
+                    <select
+                      className="input"
+                      value={draft[limitKey]}
+                      onChange={(e) =>
+                        setDraft({ ...draft, [limitKey]: Number(e.target.value) })
+                      }
+                    >
+                      {Array.from({ length: range[1] - range[0] + 1 }, (_, i) => range[0] + i).map(
+                        (n) => (
+                          <option key={n} value={n}>
+                            {n}
+                          </option>
+                        ),
+                      )}
+                    </select>
+                  </label>
+                ) : null}
+              </span>
+              {editing ? (
+                locked ? (
+                  <span className="dim small rule-lock" title="Locked for safety">
+                    <Icon.Lock size={13} /> Locked
+                  </span>
+                ) : (
+                  <button
+                    className={`switch ${off.has(id) ? '' : 'on'}`}
+                    role="switch"
+                    aria-checked={!off.has(id)}
+                    aria-label={`Enforce ${id}`}
+                    disabled={save.isPending}
+                    onClick={() => toggle(id)}
+                  />
+                )
+              ) : null}
+            </div>
+          )
+        })}
+      </div>
+      {guardrails ? (
+        editing ? (
+          <div className="rule-actions">
+            <span className="dim small">
+              R1 (scope), R7 (no DB writes) and R8 (mode) are locked for safety.
+            </span>
+            <button className="btn sm" disabled={save.isPending} onClick={() => setDraft(null)}>
+              Cancel
+            </button>
+            <button className="btn sm primary" disabled={save.isPending} onClick={submit}>
+              {save.isPending ? 'Saving…' : 'Save'}
+            </button>
+          </div>
+        ) : (
+          <div className="rule-actions">
+            <button className="btn sm" onClick={start}>
+              Edit guardrails
+            </button>
+          </div>
+        )
+      ) : null}
+    </div>
+  )
+}
+
 export function HealerPage() {
   const { view, legacy, actions, toast } = useShell()
   const step = useStepModeMutation()
@@ -444,14 +587,10 @@ export function HealerPage() {
         </Panel>
         <Panel title="Guardrails" icon={<Icon.Shield size={15} />}>
           {view.agent.rules.length ? (
-            <div className="rules">
-              {view.agent.rules.map(([id, text]) => (
-                <div className="rule" key={id}>
-                  <span className="mono">{id}</span>
-                  <span className="dim">{text}</span>
-                </div>
-              ))}
-            </div>
+            <GuardrailsEditor
+              rules={view.agent.rules}
+              guardrails={legacy?.state?.guardrails}
+            />
           ) : (
             <div className="stack">
               <span className="dim small">

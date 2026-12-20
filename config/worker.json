@@ -1,6 +1,6 @@
 {
-  "provider_url": "http://provider:9000",
+  "version": 2,
+  "provider_url": "http://provider-v2:9000",
   "provider_timeout_s": 3,
-  "poll_interval_s": 0.5,
-  "version": 3
+  "poll_interval_s": 0.5
 }

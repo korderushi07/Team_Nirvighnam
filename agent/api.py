@@ -6,7 +6,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 import settings as S
+import guardrails
 import olostep
+from project_control import ProjectConflict
 
 
 class ModeBody(BaseModel):
@@ -41,12 +43,22 @@ class OlostepAnswerBody(BaseModel):
     question: str
 
 
-def create_app(healer, project_control=None):
+class EmailResendBody(BaseModel):
+    confirmed: bool
+
+
+class GuardrailsBody(BaseModel):
+    disabled: list[str] = []
+    max_actions: int | None = None
+    max_restarts: int | None = None
+
+
+def create_app(healer, project_control=None, email_delivery=None):
     app = FastAPI(title="Self-healing agent control API")
     app.add_middleware(
         CORSMiddleware,
         allow_origins=["http://localhost:5173"],
-        allow_methods=["GET", "POST", "PUT"],
+        allow_methods=["GET", "POST", "PUT", "DELETE"],
         allow_headers=["*"],
     )
 
@@ -63,6 +75,25 @@ def create_app(healer, project_control=None):
         if not healer.set_mode(body.mode):
             raise HTTPException(400, "mode must be shadow, approval or autonomous")
         return {"mode": healer.mode}
+
+    @app.get("/guardrails")
+    def guardrails_get():
+        return guardrails.snapshot()
+
+    @app.put("/guardrails")
+    def guardrails_put(body: GuardrailsBody,
+                       x_admin_token: str | None = Header(default=None, alias="X-Admin-Token")):
+        require_admin(x_admin_token)
+        before = guardrails.snapshot()
+        try:
+            after = guardrails.update(body.model_dump())
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        changes = [f"{k}: {before[k]} -> {after[k]}" for k in ("disabled", "max_actions", "max_restarts")
+                   if before[k] != after[k]]
+        if changes:
+            healer.events.emit("system", "Guardrails changed by operator (" + "; ".join(changes) + ")")
+        return after
 
     @app.post("/approvals/{aid}")
     def approval(aid: str, body: DecisionBody):
@@ -141,6 +172,46 @@ def create_app(healer, project_control=None):
         The dashboard proxy adds it server-side, so the browser never sees it."""
         if S.ADMIN_TOKEN and not (token and hmac.compare_digest(token, S.ADMIN_TOKEN)):
             raise HTTPException(401, "admin token required")
+
+    def require_email_delivery():
+        if email_delivery is None:
+            raise HTTPException(503, "operator email delivery is unavailable")
+        return email_delivery
+
+    @app.get("/incidents/{iid}/email-history")
+    def legacy_email_history(iid: str, request: Request):
+        require_admin(request.headers.get("x-admin-token"))
+        delivery_service = require_email_delivery()
+        history = delivery_service.history(iid, project_id="ticketnest")
+        if not history and not any(
+            item["id"] == iid for item in getattr(healer, "incidents", [])
+        ):
+            raise HTTPException(404, "incident not found")
+        return history
+
+    @app.get("/incidents/{iid}/email-history/{email_id}")
+    def legacy_email_detail(iid: str, email_id: str, request: Request):
+        require_admin(request.headers.get("x-admin-token"))
+        delivery = require_email_delivery().details(
+            iid, email_id, project_id="ticketnest"
+        )
+        if not delivery:
+            raise HTTPException(404, "email delivery not found")
+        return delivery
+
+    @app.post("/incidents/{iid}/email-history/{email_id}/resend", status_code=202)
+    def legacy_email_resend(
+        iid: str, email_id: str, body: EmailResendBody, request: Request
+    ):
+        require_admin(request.headers.get("x-admin-token"))
+        if not body.confirmed:
+            raise HTTPException(400, "explicit resend confirmation is required")
+        try:
+            return require_email_delivery().resend("ticketnest", iid, email_id)
+        except KeyError as error:
+            raise HTTPException(404, str(error).strip("'")) from error
+        except ValueError as error:
+            raise HTTPException(409, str(error)) from error
 
     @app.post("/olostep/answer")
     def olostep_answer(
@@ -251,6 +322,50 @@ def create_app(healer, project_control=None):
             raise HTTPException(404, "incident not found")
         return incident
 
+    @app.get("/projects/{project_id}/incidents/{incident_id}/email-history")
+    def projects_email_history(project_id: str, incident_id: str, request: Request):
+        service = project_auth(project_id, request)
+        if not service.registry.incident(project_id, incident_id):
+            raise HTTPException(404, "incident not found")
+        return require_email_delivery().history(incident_id, project_id=project_id)
+
+    @app.get("/projects/{project_id}/incidents/{incident_id}/email-history/{email_id}")
+    def projects_email_detail(
+        project_id: str, incident_id: str, email_id: str, request: Request
+    ):
+        service = project_auth(project_id, request)
+        if not service.registry.incident(project_id, incident_id):
+            raise HTTPException(404, "incident not found")
+        delivery = require_email_delivery().details(
+            incident_id, email_id, project_id=project_id
+        )
+        if not delivery:
+            raise HTTPException(404, "email delivery not found")
+        return delivery
+
+    @app.post(
+        "/projects/{project_id}/incidents/{incident_id}/email-history/{email_id}/resend",
+        status_code=202,
+    )
+    def projects_email_resend(
+        project_id: str,
+        incident_id: str,
+        email_id: str,
+        body: EmailResendBody,
+        request: Request,
+    ):
+        service = project_auth(project_id, request)
+        if not service.registry.incident(project_id, incident_id):
+            raise HTTPException(404, "incident not found")
+        if not body.confirmed:
+            raise HTTPException(400, "explicit resend confirmation is required")
+        try:
+            return require_email_delivery().resend(project_id, incident_id, email_id)
+        except KeyError as error:
+            raise HTTPException(404, str(error).strip("'")) from error
+        except ValueError as error:
+            raise HTTPException(409, str(error)) from error
+
     @app.post("/projects/{project_id}/investigate")
     def projects_investigate(project_id: str, request: Request):
         service = project_auth(project_id, request)
@@ -267,6 +382,16 @@ def create_app(healer, project_control=None):
         if not service.decide_approval(project_id, approval_id, body.decision):
             raise HTTPException(404, "no pending approval with that id")
         return {"ok": True}
+
+    @app.delete("/projects/{project_id}")
+    def projects_delete(project_id: str, request: Request):
+        service = project_auth(project_id, request)
+        try:
+            return service.delete_project(project_id)
+        except ProjectConflict as error:
+            raise HTTPException(409, str(error)) from error
+        except Exception as error:
+            project_error(error)
 
     @app.post("/projects/{project_id}/breaker/reset")
     def projects_breaker_reset(project_id: str, request: Request):

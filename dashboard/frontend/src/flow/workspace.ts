@@ -1,12 +1,12 @@
 /** Workspace-wide view of every project (Projects page, project switcher, search, notifications). */
-import { useQueries, useQuery } from '@tanstack/react-query'
+import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useAgentState } from '../hooks/useAgent'
-import { projectApi } from '../lib/api'
+import { forgetProjectToken, projectApi } from '../lib/api'
 import type { AgentMode, ManagedProjectSummary, ManagedStateResponse } from '../types/api'
 import { useServiceLinks } from './config'
 import { healthOf, type Tone } from './incident'
 import { legacyServices, managedHealth, managedServices, type ProjectKind } from './model'
-import { useProjects } from './store'
+import { removeProject, useProjects } from './store'
 
 export type WorkspaceProject = {
   id: string
@@ -168,4 +168,36 @@ export function useWorkspace() {
     registryError: list.isError ? list.error.message : null,
     host,
   }
+}
+
+/**
+ * Remove a project from the workspace. A registered (managed) project is deleted on the agent, which
+ * stops monitoring it and erases its stored incidents and reports; a local entry is only forgotten here.
+ * Running containers are never touched.
+ */
+export function useRemoveProject(onRemoved?: (id: string) => void) {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: async ({ id, kind }: { id: string; kind: ProjectKind }) => {
+      if (kind === 'managed') await projectApi.remove(id)
+      return id
+    },
+    onSuccess: (id) => {
+      removeProject(id)
+      forgetProjectToken(id)
+      client.removeQueries({ queryKey: managedStateKey(id) })
+      client.removeQueries({ queryKey: ['managed-project-events', id] })
+      void client.invalidateQueries({ queryKey: ['managed-projects'] })
+      onRemoved?.(id)
+    },
+  })
+}
+
+export function confirmRemoveProject(name: string, kind: ProjectKind) {
+  return window.confirm(
+    kind === 'managed'
+      ? `Remove ${name}? Nirvighnam stops monitoring it and deletes its incidents, activity and reports. ` +
+          'Its running containers are not touched.'
+      : `Remove ${name}? Its setup is forgotten; the running service is not touched.`,
+  )
 }

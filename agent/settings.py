@@ -50,3 +50,11 @@ if GEMINI_API_KEY == "REPLACE_ME":                   # untouched placeholder fro
     GEMINI_API_KEY = ""
 GEMINI_MODEL = E("GEMINI_MODEL", "") or "gemini-2.5-flash"
 OLOSTEP_API_KEY = E("OLOSTEP_API_KEY", "").strip()
+
+# ---- automatic operator escalation email (Gmail SMTP with STARTTLS)
+SMTP_HOST = E("SMTP_HOST", "smtp.gmail.com").strip()
+SMTP_PORT = E("SMTP_PORT", "587").strip()
+SMTP_USERNAME = E("SMTP_USERNAME", "").strip()
+SMTP_PASSWORD = E("SMTP_PASSWORD", "")
+SMTP_FROM_EMAIL = E("SMTP_FROM_EMAIL", "").strip()
+OPERATOR_EMAIL = E("OPERATOR_EMAIL", "rushi.korde07@gmail.com").strip()

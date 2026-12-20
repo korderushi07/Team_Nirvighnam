@@ -632,6 +632,12 @@
 .nv .card.danger .card-h {
   color: var(--bad-fg);
 }
+.nv .panel.danger {
+  border-color: color-mix(in srgb, var(--bad) 35%, var(--line));
+}
+.nv .panel.danger .panel-h h3 {
+  color: var(--bad-fg);
+}
 
 /* status hero */
 .nv .status-top {

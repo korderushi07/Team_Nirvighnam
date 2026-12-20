@@ -33,6 +33,7 @@ import {
   Settings,
   ShieldCheck,
   Sun,
+  Trash2,
   TriangleAlert,
   X,
   type LucideIcon,
@@ -114,6 +115,7 @@ export const Icon = {
   Refresh: lucide(RefreshCw),
   Panel: lucide(PanelLeft),
   Doc: lucide(FileText),
+  Trash: lucide(Trash2),
 }
 
 export function Spinner() {

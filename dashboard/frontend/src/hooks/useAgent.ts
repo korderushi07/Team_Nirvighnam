@@ -80,6 +80,14 @@ export function useStepModeMutation() {
   })
 }
 
+export function useGuardrailsMutation() {
+  const invalidate = useInvalidateState()
+  return useMutation({
+    mutationFn: agentApi.guardrails,
+    onSuccess: invalidate,
+  })
+}
+
 export function useContinueStepMutation() {
   const invalidate = useInvalidateState()
   return useMutation({
