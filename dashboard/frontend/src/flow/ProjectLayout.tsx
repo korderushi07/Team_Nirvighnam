@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import {
   Navigate,
@@ -39,6 +39,7 @@ import {
   managedHealth,
   managedIncident,
   managedServices,
+  type IncidentView,
   type CheckPoint,
   type ProjectView,
 } from './model'
@@ -188,7 +189,24 @@ function ProjectChrome({
 }) {
   const location = useLocation()
   const { incidentId } = useParams()
+  const [resolution, setResolution] = useState<IncidentView | null>(null)
+  const seenStatuses = useRef(new Map<string, IncidentView['status']>())
+  const closeResolution = useCallback(() => setResolution(null), [])
   const page = pageLabel(location.pathname)
+  useEffect(() => {
+    const completed = (view.incidents ?? []).filter((incident) => {
+      const previousStatus = seenStatuses.current.get(incident.id)
+      seenStatuses.current.set(incident.id, incident.status)
+      return (
+        previousStatus === 'investigating' &&
+        incident.status !== 'investigating'
+      )
+    })
+    if (completed.length) {
+      completed.sort((a, b) => (b.ended ?? b.started) - (a.ended ?? a.started))
+      setResolution(completed[0])
+    }
+  }, [view.incidents])
   const crumbs: Crumb[] = [
     { label: 'Projects', to: '/projects' },
     { label: view.name, to: `/p/${view.id}` },
@@ -288,7 +306,110 @@ function ProjectChrome({
           {message}
         </div>
       ) : null}
+      {resolution ? (
+        <IncidentResolutionDialog
+          incident={resolution}
+          onClose={closeResolution}
+        />
+      ) : null}
     </Frame>
+  )
+}
+
+function IncidentResolutionDialog({
+  incident,
+  onClose,
+}: {
+  incident: IncidentView
+  onClose: () => void
+}) {
+  const closeButton = useRef<HTMLButtonElement>(null)
+  const selfHealed =
+    incident.status === 'recovered' &&
+    incident.verification?.passed === true &&
+    incident.verification.verdict !== 'partial'
+  const partiallyResolved = incident.status === 'partial'
+  let variant = 'operator'
+  let title = 'Needs operator'
+  let summary =
+    incident.escalationReason ||
+    incident.handoff?.reason ||
+    'The agent escalated this incident for operator review.'
+
+  if (selfHealed) {
+    variant = 'ok'
+    title = 'Self-healed'
+    summary =
+      incident.verification?.why ||
+      'Independent verification confirmed recovery.'
+  } else if (partiallyResolved) {
+    variant = 'partial'
+    title = 'Partially resolved · operator follow-up needed'
+    summary = incident.handoff?.stillBroken
+      ? `Still needs attention: ${incident.handoff.stillBroken}`
+      : 'The incident was only partially resolved. Operator follow-up is required.'
+  } else if (incident.status === 'recovered') {
+    summary =
+      incident.verification?.verdict === 'partial'
+        ? 'The verifier reported partial recovery. Operator review is required.'
+        : incident.verification?.passed === false
+          ? `Recovery verification failed${incident.verification.why ? `: ${incident.verification.why}` : '.'}`
+          : 'Recovery was not independently verified. Operator review is required.'
+  }
+
+  useEffect(() => {
+    closeButton.current?.focus()
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose()
+      if (event.key === 'Tab') {
+        event.preventDefault()
+        closeButton.current?.focus()
+      }
+    }
+    document.addEventListener('keydown', handleKeyDown)
+    return () => document.removeEventListener('keydown', handleKeyDown)
+  }, [incident.id, onClose])
+
+  return (
+    <div className="resolution-overlay">
+      <section
+        className={`resolution-dialog ${variant}`}
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby="incident-resolution-title"
+        aria-describedby="incident-resolution-summary"
+      >
+        <div className={`resolution-mark ${variant}`} aria-hidden="true">
+          {selfHealed ? 'OK' : '!'}
+        </div>
+        <div className="resolution-body">
+          <span className="resolution-eyebrow">Healing process completed</span>
+          <h2 id="incident-resolution-title">{title}</h2>
+          <p id="incident-resolution-summary">{summary}</p>
+          {incident.trigger ? (
+            <p className="resolution-trigger">
+              <b>Incident:</b> {incident.trigger}
+            </p>
+          ) : null}
+          {incident.handoff?.next ? (
+            <p className="resolution-next">
+              <b>Recommended next step:</b> {incident.handoff.next}
+            </p>
+          ) : null}
+          <div className="resolution-meta">
+            Incident <code>{incident.id}</code>
+          </div>
+          <button
+            ref={closeButton}
+            type="button"
+            className="btn sm"
+            onClick={onClose}
+          >
+            Close
+          </button>
+        </div>
+      </section>
+    </div>
   )
 }
 
