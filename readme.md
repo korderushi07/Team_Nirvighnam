@@ -1,6 +1,6 @@
 <div align="center">
 
-# NIRVIGHNAM
+# Nirvighnam: Self-Healing SRE Agent
 
 ### An autonomous, policy-gated self-healing agent for system reliability
 
