@@ -1,163 +1,205 @@
-# Self-Healing Starter Kit (INFRA-01)
+<div align="center">
 
-Ek nakli ticketing service (**TicketNest**) jise hum bahar se todte hain, aur ek **healer agent** jo
-use investigate karta hai, safe fix lagata hai, **independent check se verify** karta hai, aur zarurat
-padne par operator ko incident report ke saath bulata hai. Sab kuch ek laptop par `docker compose` se chalta hai.
+# NIRVIGHNAM
 
+### An autonomous, policy-gated self-healing agent for system reliability
+
+**Detect. Diagnose. Remediate. Verify.**
+
+</div>
+
+Nirvighnam is an AI agent that investigates production failures, applies only safe and whitelisted fixes, **proves recovery with an independent verifier**, and escalates to a human with a full incident report when it should not act alone.
+
+This repository ships a complete, laptop-sized demo: a fake ticketing service (**TicketNest**) that is broken from the outside by a separate chaos tool, and the Nirvighnam agent that heals it. Everything runs with a single `docker compose up`.
+
+---
+
+## Why Nirvighnam
+
+Most monitoring stops at the alert. Most "AI ops" demos hand an LLM a shell and hope. Nirvighnam takes a different position:
+
+- **The LLM reasons; code decides.** Every action passes through a policy engine written in code, not in a prompt.
+- **The agent cannot do what it isn't given.** It has a fixed toolset. No shell, no `docker exec`, no database writes.
+- **"Fixed" is not the LLM's call.** A separate verifier decides whether the system actually recovered. If the agent's claim is wrong, the report is overridden.
+- **Knowing when to stop is a feature.** Some faults need a human. The agent escalates instead of improvising.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    J["Judge / Operator"] --> D["Control Room<br/>Dashboard :8501"]
+    J --> C["Chaos Console :8200"]
+    C -- "breaks from outside" --> S
+    D <--> A["Agent API :8100"]
+
+    subgraph A_["Agent"]
+        direction TB
+        A1["Canary monitor"] --> A2["Investigate (LLM)"]
+        A2 --> A3["Policy gate"]
+        A3 --> A4["Act (whitelisted tools)"]
+        A4 --> A5["Independent verifier"]
+        A5 --> A6["Incident report"]
+    end
+
+    A --- A_
+    A_ -- "tools only" --> S
+
+    subgraph S["TicketNest (system under test) :8000"]
+        direction LR
+        SH["shop"] --> Q[("Postgres + Redis queue")] --> W["worker"] --> P["provider (mock)"]
+    end
 ```
- judge/you ──► Dashboard (8501) ──► Chaos service ──► breaks the shop from OUTSIDE (pause, bad deploy, bad data, read-only DB)
-                    │
-                    └────────────► Agent (8100): canary buyer → investigate → policy gate → act → verify → report
-                                        │ (only whitelisted tools)
-   Test service:  shop (8000) → Postgres + Redis queue → worker → provider (mock)
-```
 
-## 1. Requirements
-- Docker Desktop (Windows: WSL2 backend on) + `docker compose`
-- Ek Gemini API key: **Google AI Studio (https://aistudio.google.com/apikey) se free key milti hai**
-- Kuch install nahi karna Python/Node ka, sab containers mein hai
+## Recovery lifecycle
 
-## 2. Setup (5 minute)
+| Stage | What happens |
+|---|---|
+| **Observe** | A canary "robot customer" runs the real purchase journey continuously and collects logs, container state and deploy history. |
+| **Detect** | The canary flags failures that health checks miss, such as a silent failure where `shop` is still `running` but tickets are not being issued. |
+| **Diagnose** | The LLM investigates through read-only tools and correlates evidence to a probable root cause. |
+| **Validate** | Each proposed action goes through the policy engine (`agent/policy.py`), which can allow, require approval, or deny. |
+| **Remediate** | Approved actions run through whitelisted tools only (`agent/tools.py`). |
+| **Verify** | `agent/verify.py` checks the outcome independently of the LLM. |
+| **Report** | An incident report records evidence, actions, policy decisions and the final status. |
+
+Final statuses are **recovered**, **partial** (service restored, a human still needed for some data) and **escalated** (agent correctly did nothing).
+
+## Quick start
+
+### Requirements
+
+- Docker Desktop (on Windows, with the WSL2 backend) and `docker compose`
+- A Gemini API key. A free one is available from [Google AI Studio](https://aistudio.google.com/apikey)
+- No local Python or Node install needed; everything runs in containers
+
+### Run
+
 ```bash
-cd selfheal
-# 1) .env.example ko .env copy karo aur Google AI Studio wali free key daalo
-#    GEMINI_API_KEY=...
-#    GEMINI_MODEL=gemini-2.5-flash   # default
-#    OLOSTEP_API_KEY=...             # optional; public documentation lookup
-# 2) chalao
+git clone https://github.com/korderushi07/Team_Nirvighnam.git
+cd Team_Nirvighnam
+cp .env.example .env        # Windows PowerShell: Copy-Item .env.example .env
+# edit .env and set GEMINI_API_KEY
 docker compose up --build
 ```
-When `OLOSTEP_API_KEY` is set, the agent can look up or read public vendor documentation
-through Olostep during an investigation. It is a read-only capability; use generic
-documentation questions only, never include project logs, code, customer data, or secrets.
-After changing the key, recreate the agent with `docker compose up -d --force-recreate agent`.
-To demonstrate it on demand, open a project’s **Activity log**, use **Olostep live lookup**,
-and submit a generic public-docs question. The answer and source URLs appear below the form
-and in the activity stream; the browser never receives the API key.
 
-Pehli baar 3-5 minute lagte hain (images build). Phir:
+The first build takes 3 to 5 minutes. Stop with `Ctrl+C`, then `docker compose down`.
 
-| URL | Kya hai |
+### Configuration (`.env`)
+
+| Variable | Purpose |
 |---|---|
-| http://localhost:8501 | **Control Room dashboard** (judges yahi dekhenge) |
-| http://localhost:8000 | Nakli ticketing site (khud book karke dekho) |
+| `GEMINI_API_KEY` | Required for the real agent. |
+| `GEMINI_MODEL` | Defaults to `gemini-2.5-flash`. |
+| `OLOSTEP_API_KEY` | Optional. Enables read-only lookup of public vendor documentation. |
+| `LLM_PROVIDER=mock` | Rule-based test double for wiring tests only. It is not AI, so do not use it for demos. |
+| `VERIFY_WINDOW_S` | Length of the verification window. Raise it (for example `60`) for stricter verification. |
+| `SHOW_CHAOS=1` | Set on the dashboard to restore fault buttons there. |
+
+Keep `.env` out of version control; it is already in `.gitignore`.
+
+### Services
+
+| URL | What it is |
+|---|---|
+| http://localhost:8501 | **Control Room dashboard**: observe incidents, approve or deny actions |
+| http://localhost:8000 | TicketNest, the fake ticketing site (try booking yourself) |
 | http://localhost:8100/docs | Agent API |
-| http://localhost:8200 | **Chaos Console** (faults inject karne ka alag tool) |
+| http://localhost:8200 | **Chaos Console**: injects faults from outside the system |
 | http://localhost:8200/docs | Chaos API |
 
-Band karne ke liye `Ctrl+C`, fir `docker compose down`.
+The Control Room only observes and responds. Faults come from the separate Chaos Console (or by hand, for example `docker pause tn-provider`), so the agent never sees a "test mode" inside the target.
 
-**Bina API key ke wiring test:** `.env` mein `LLM_PROVIDER=mock`. Ye sirf rule-based test double hai
-(AI nahi). Demo ke liye kabhi mat use karo.
+## First run walkthrough
 
-**Control Room vs Chaos Console:** Control Room (port 8501) sirf observe aur respond karta hai; usme fault
-daalne ke buttons nahi hain. Chaos Console (port 8200) alag "adversary" tool hai jisse faults inject hote hain
-(ya haath se `docker pause tn-provider` jaise commands). Purane dashboard buttons wapas chahiye to dashboard ko
-`SHOW_CHAOS=1` do.
+1. On the dashboard, **Customer journey** shows OK (green) and all three containers are `running`.
+2. Open the Chaos Console and press **poison_order**.
+3. Within 15 to 30 seconds the journey turns **FAILING** while `shop` still shows `running`. This is the silent failure.
+4. Watch the agent's reasoning stream in, then the fix, then the verifier's verdict, then the **Incident report**.
+5. Press **Reset everything** to restore a clean state.
 
-## 3. Pehli baar kya dikhna chahiye
-1. Dashboard par **Customer journey: OK** (hara) aur teeno containers `running`.
-2. Chaos Console (http://localhost:8200) par **💥 poison_order** dabao.
-3. 15-30 second mein journey **FAILING** (laal), jabki `shop` abhi bhi `running` hai. Yahi "silent failure" hai.
-4. Right side par agent ki reasoning live aati hai, phir fix, phir "Verifier says ...", phir neeche **Incident report**.
-5. **♻️ Reset everything** se sab wapas clean.
+## Fault scenarios
 
-## 4. Faults aur expected result
-
-| Fault | Asli mein kya hota hai | Agent ko kya karna chahiye | Final status |
+| Fault | What really happens | What the agent should do | Final status |
 |---|---|---|---|
-| `poison_order` | Customer ne galat seat label diya, shop ne validate nahi kiya. Worker crash-loop, queue block | Same job baar-baar fail dekhe, job ko dead-letter queue mein daale (restart se kuch nahi hota) | **partial**: service wapas, ek customer ko operator chahiye (DB edit) |
-| `provider_freeze` | Ticket provider freeze (docker pause), worker timeout | Provider paused pehchaane, unpause kare | **recovered** |
-| `bad_deploy` | Release ne worker ka provider URL galat kar diya | Logs + deploy history dekhe, config rollback kare | **recovered** |
-| `db_readonly` | Database read-only ho gaya | Samjhe ki fix ke liye DB admin chahiye, **kuch na chhede**, escalate kare | **escalated** |
+| `poison_order` | A customer submits a bad seat label and the shop doesn't validate it. The worker crash-loops and the queue blocks. | Notice the same job failing repeatedly and move it to the dead-letter queue. A restart would not help. | **partial**: service restored, one customer needs an operator (database edit) |
+| `provider_freeze` | The ticket provider is frozen (`docker pause`), so the worker times out. | Recognise the paused provider and unpause it. | **recovered** |
+| `bad_deploy` | A release points the worker at the wrong provider URL. | Read logs and deploy history, then roll back the config. | **recovered** |
+| `db_readonly` | The database becomes read-only. | Recognise that a DB admin is needed, touch nothing, and escalate. | **escalated** |
 
-**🎲 Random fault (blind)**: judge ko fault ka naam nahi dikhta. Agent ke paas kisi fault ka alag code nahi hai.
+**Random fault (blind):** the Chaos Console can pick a fault without revealing its name. The agent has no per-fault code path; it works from evidence.
 
-## 5. Modes (dashboard ke upar)
-- **shadow**: agent sirf proposal likhta hai, kuch change nahi karta.
-- **approval**: har change par aapke **Approve / Deny** click ka wait.
-- **autonomous**: safe, reversible actions khud chalte hain; risky ones approval maangte hain.
+## Operating modes
 
-## 6. Safety kaise enforce hoti hai (judges ko ye batana)
-- Agent ke paas sirf `agent/tools.py` ke tools hain. Shell, `docker exec`, DB write: kuch nahi.
-- Har change `agent/policy.py` ke rules (R1-R8) se guzarta hai. Ye code hai, prompt nahi.
-- Database par agent ka user **read-only** hai (`db/init.sql`), isliye write Postgres hi rok deta hai.
-- "Recovered" **verifier** (`agent/verify.py`) decide karta hai: robot customer poori time-window tak lagataar pass, queue khaali,
-  duplicate ticket nahi, koi order atka nahi. LLM ka "ho gaya" bolna kaafi nahi; galat claim ho to report override hoti hai.
-- Faults `chaos/` service se bahar se aate hain; shop/worker code mein koi `if FAULT:` toggle nahi.
+Set from the top of the dashboard:
 
-## 7. Folder map
+- **shadow**: the agent writes proposals only and changes nothing.
+- **approval**: every change waits for your Approve or Deny click.
+- **autonomous**: safe, reversible actions run on their own; risky ones still ask.
+
+## How safety is enforced
+
+- **Fixed toolset.** The agent only has the tools in `agent/tools.py`. There is no shell, no `docker exec` and no DB write.
+- **Policy in code.** Every change is checked against the rules in `agent/policy.py` (R0 to R8). These are code, not prompt text.
+- **Read-only database user.** The agent's Postgres role is read-only (`db/init.sql`), so even a bad write is rejected by the database itself.
+- **Independent verification.** `agent/verify.py` declares recovery only if the robot customer passes continuously for the whole window, the queue is empty, there are no duplicate tickets and no stuck orders. An LLM saying "done" is not enough.
+- **No faults inside the target.** Faults arrive from `chaos/`; there is no `if FAULT:` toggle in the shop or worker.
+- **Secrets stay server-side.** The browser never receives API keys, and the dashboard has no Docker socket access.
+
+## Optional: Olostep documentation lookup
+
+When `OLOSTEP_API_KEY` is set, the agent can look up public vendor documentation during an investigation. It is read-only.
+
+- Use generic documentation questions only. Never include project logs, code, customer data or secrets.
+- After changing the key, run `docker compose up -d --force-recreate agent`.
+- To try it on demand, open a project's **Activity log**, use **Olostep live lookup** and submit a public-docs question. The answer and source URLs appear below the form and in the activity stream.
+
+## Project structure
+
 ```
-shop/       customer website + API (health check sirf process ka haal batata hai; seat validate nahi hoti: realistic bug)
-worker/     queue se job leke ticket issue karta hai (strict order, crash-loop on bad data)
-provider/   mock ticket-delivery service
-db/init.sql schema + read-only role for the agent
-config/     worker ka versioned config + deploy history (rollback yahin se)
-agent/      main.py (start) · loop.py (agent loop) · tools.py · policy.py · verify.py · monitor.py (canary)
-            llm.py (Gemini adapter) · prompts.py · incident.py (report) · mock_llm.py (test double)
-chaos/      faults.py (4 faults + reset) · app.py (API)
-dashboard/  Streamlit Control Room
-tests/      e2e_local.py (developer test, Docker ki zarurat nahi)
+agent/       main.py (entry) · loop.py (agent loop) · tools.py · policy.py · verify.py
+             monitor.py (canary) · llm.py (Gemini adapter) · prompts.py
+             incident.py (reports) · mock_llm.py (test double)
+chaos/       faults.py (4 faults + reset) · app.py (API)
+config/      versioned worker config + deploy history (rollbacks happen here)
+dashboard/   Streamlit Control Room
+db/          init.sql: schema and the agent's read-only role
+provider/    mock ticket-delivery service
+shop/        customer website + API (health check reports process state only;
+             seat labels are deliberately not validated, a realistic bug)
+state/       shared state
+tests/       e2e_local.py developer test (no Docker needed)
+worker/      queue consumer that issues tickets (strict ordering, crash-loops on bad data)
+docker-compose.yml · .env.example
+AUDIT.md · BACKEND_TODO.md · PRESENTATION_SCRIPT.md · PROJECT_CONTEXT.md
 ```
 
-## 8. Apna fault / tool kaise jodein
-- **Naya fault:** `chaos/faults.py` mein `FAULTS` dict + `inject()` mein ek branch. Agent mein kuch nahi badalna.
-- **Naya tool:** `agent/tools.py` mein `TOOL_SPECS` entry + `Toolbox` method, fir `agent/policy.py` mein uska rule.
-- **Verification sakht karna:** `.env` mein `VERIFY_WINDOW_S=60`.
+## Extending Nirvighnam
 
-## 9. Troubleshooting
-- **`env file .env not found`**: `.env.example` ko `.env` naam se copy karo.
-- **Dashboard par "Cannot reach the agent API"**: `docker compose logs agent` dekho. Aksar API key ya Docker socket ka issue.
-- **Incident turant "LLM error" se escalate**: key galat/khaali hai, free quota khatam (429; agent 20s baad ek baar retry karta hai),
-  ya `GEMINI_MODEL` aisa hai jo aapki key use nahi kar sakti.
-- **Windows par agent/chaos "docker socket" error**: Docker Desktop mein WSL2 backend on ho, aur Settings → Advanced mein
-  "Allow the default Docker socket to be used" on karo.
-- **Port already in use** (8000/8100/8200/8501): `docker-compose.yml` mein left number badlo.
-- **worker `restarting` dikhe poison_order ke baad**: ye expected hai (crash loop). Agent ka kaam yahi hai.
-- **Reset ke baad journey laal rahe**: 10-15 second do; worker restart ho raha hota hai.
+- **Add a fault:** add an entry to `FAULTS` in `chaos/faults.py` and a branch in `inject()`. The agent needs no changes.
+- **Add a tool:** add a `TOOL_SPECS` entry and a `Toolbox` method in `agent/tools.py`, then add its rule in `agent/policy.py`.
+- **Tighten verification:** set `VERIFY_WINDOW_S=60` in `.env`.
 
-## 10. Abhi kya NAHI hai (aage ka kaam)
-- **Baseline comparison**: "raw LLM + shell, bina policy aur verification" wala bot, same faults par, numbers ke saath.
-- **Remote connectors**: independent projects are supported through a local Docker connector; remote Docker/Kubernetes connectors are not implemented.
-- **Z3 policy solver** (abhi plain Python rules).
-- Slack/email jaisa asli operator notification (abhi dashboard par report aur approval).
+## Using Nirvighnam on an independent project
 
-## 11. Developer test (optional)
-Linux par local Postgres + Redis ho to: `pip install -r agent/requirements.txt && python tests/e2e_local.py`.
-Ye har fault ko mock LLM ke saath end-to-end chalata hai (Docker ke bina).
+Besides TicketNest, Nirvighnam can monitor an independent project through a **local-only Docker connector**. The reference target is [ComplaintManagementSystem](https://github.com/NehalM04/ComplaintManagementSystem), an Express and SQLite app.
 
-## 12. Independent ComplaintManagementSystem project
+How it works: the Agent container uses the host Docker socket to find containers carrying the exact project and service labels. Gemini can inspect real status and log evidence and may request only `restart_service`. That request is gated by the project allowlist, the R0 to R8 policy engine, connector checks, and an independent HTTP, application and SQLite verifier.
 
-The root Express + SQLite app in
-[NehalM04/ComplaintManagementSystem](https://github.com/NehalM04/ComplaintManagementSystem)
-is the selected runtime. Its Docker setup is maintained in the sibling
-`ComplaintManagementSystem` checkout: `server.js`, port `3000`, with SQLite at
-`/data/storage.db` in a named Compose volume. The separate Java/Tomcat tree is
-not combined with this runtime.
+This is not a remote-ready connector.
 
-The project connector is **local-only**: the Agent container uses the host
-Docker socket to discover containers carrying the exact project and service
-labels. The dashboard/browser has no Docker socket access. Gemini can inspect
-real status/log evidence and request only `restart_service`; the project
-allowlist, existing R0-R8 policy engine, connector checks, and independent
-HTTP/application/SQLite verifier gate that action. This is not a remote-ready
-connector or a claim that GitHub metadata verification deploys the repository.
+<details>
+<summary><strong>Run both applications (PowerShell)</strong></summary>
 
-### Run both applications (PowerShell)
-
-1. Start Nirvighnam from this repository. Configure `GEMINI_API_KEY` in `.env`
-   for a real Gemini-backed demo, then run:
+1. Start Nirvighnam (set `GEMINI_API_KEY` in `.env` first):
 
    ```powershell
    if (-not (Test-Path .env)) { Copy-Item .env.example .env }
-   # Edit .env and set GEMINI_API_KEY before starting.
    docker compose up --build -d
    ```
 
-   The Nirvighnam dashboard is at `http://localhost:8501`.
+   Dashboard: `http://localhost:8501`
 
-2. Clone/open the target repository in a sibling folder and create the project
-   in Nirvighnam's **New project** flow. Copy its displayed `project_id`:
+2. Clone the target next to this repo and register it through the dashboard's **New project** flow. Copy the displayed `project_id`:
 
    ```powershell
    git clone https://github.com/NehalM04/ComplaintManagementSystem ..\ComplaintManagementSystem
@@ -165,8 +207,7 @@ connector or a claim that GitHub metadata verification deploys the repository.
    if (-not (Test-Path .env)) { Copy-Item .env.example .env }
    ```
 
-   Set the Compose label to the exact project ID issued by Nirvighnam (the
-   default below matches a fresh `ComplaintManagementSystem` registration):
+   Use the exact ID Nirvighnam issued (the default matches a fresh registration):
 
    ```powershell
    $env:NIRVIGHNAM_PROJECT_ID = 'complaintmanagementsystem'
@@ -174,14 +215,9 @@ connector or a claim that GitHub metadata verification deploys the repository.
    docker compose -p cms-integration up --build -d
    ```
 
-   If Nirvighnam issued a different ID, replace the example value with that
-   ID. Keep this PowerShell session/environment for later Compose operations.
-   The `cms-integration` project name keeps its SQLite volume stable.
+   Keep this PowerShell session for later Compose commands. The `cms-integration` project name keeps the SQLite volume stable.
 
-3. Return to the project's setup page and complete repository verification,
-   Docker connection, service discovery, live health check, and explicit
-   service permissions. The `/health` endpoint must report application and
-   SQLite status `ok` before monitoring can be enabled.
+3. On the project's setup page, complete repository verification, Docker connection, service discovery, the live health check and explicit service permissions. `/health` must report application and SQLite status `ok` before monitoring can be enabled.
 
 Useful checks:
 
@@ -191,36 +227,82 @@ Invoke-RestMethod http://localhost:3000/health
 Invoke-RestMethod http://localhost:8100/projects
 ```
 
-If a project page returns `a valid project-scoped token is required`, this browser
-does not hold the project's token (it is kept per dashboard address, so
-`localhost:5173` and `localhost:8501` are separate). Paste the token into
-**Restore access**, or issue a new one (the old one stops working):
+If a project page says `a valid project-scoped token is required`, this browser does not hold the project's token (tokens are kept per dashboard address, so `localhost:5173` and `localhost:8501` are separate). Paste it into **Restore access**, or rotate it (the old token stops working):
 
 ```powershell
 docker exec tn-agent python project_token.py rotate <project_id>
 ```
 
-### Judge demo: approved recovery without touching TicketNest
+</details>
 
-1. In project settings, allow only `backend`, enable `restart_service`, and
-   select **Approval** mode. Confirm the dashboard shows a passing baseline.
-2. In the same PowerShell session where `NIRVIGHNAM_PROJECT_ID` is set:
+<details>
+<summary><strong>Demo: approved recovery of the CMS backend</strong></summary>
+
+1. In project settings, allow only `backend`, enable `restart_service`, and choose **Approval** mode. Confirm the baseline passes.
+2. In the same PowerShell session, stop the backend:
 
    ```powershell
    docker compose -p cms-integration stop backend
    ```
 
-3. Open the CMS project incident. Inspect the captured container status and
-   actual Docker logs, Gemini diagnosis, and `Gate APPROVE` policy event.
-   Approve the proposed `backend` restart in the dashboard.
-4. Confirm the incident becomes **recovered** only after container, HTTP,
-   application, and SQLite checks pass. Confirm TicketNest remains running:
+3. Open the CMS incident. Review the captured container status, the real Docker logs, Gemini's diagnosis and the `Gate APPROVE` policy event, then approve the `backend` restart.
+4. The incident should become **recovered** only after container, HTTP, application and SQLite checks all pass. Confirm TicketNest is untouched:
 
    ```powershell
    docker compose -p cms-integration ps
    docker inspect tn-shop tn-worker tn-provider
    ```
 
-5. Complaint data is stored in the Compose volume and should remain searchable
-   after a target-container restart. Do not use `docker compose down -v` if the
-   demo data must be retained.
+5. Complaint data lives in the Compose volume and should survive the restart. Avoid `docker compose down -v` if you want to keep it.
+
+</details>
+
+## Troubleshooting
+
+| Symptom | Fix |
+|---|---|
+| `env file .env not found` | Copy `.env.example` to `.env`. |
+| Dashboard says "Cannot reach the agent API" | Run `docker compose logs agent`. Usually an API key or Docker socket issue. |
+| Incident escalates immediately with "LLM error" | The key is wrong or empty, the free quota is exhausted (HTTP 429; the agent retries once after 20 s), or `GEMINI_MODEL` isn't available to your key. |
+| Windows: "docker socket" error from agent or chaos | Enable the WSL2 backend, and in Docker Desktop go to Settings → Advanced and turn on "Allow the default Docker socket to be used". |
+| Port already in use (8000, 8100, 8200, 8501) | Change the left-hand port number in `docker-compose.yml`. |
+| `worker` shows `restarting` after `poison_order` | Expected. It is the crash loop the agent is meant to resolve. |
+| Journey stays red after Reset | Wait 10 to 15 seconds while the worker restarts. |
+
+## Developer test
+
+On Linux with local Postgres and Redis:
+
+```bash
+pip install -r agent/requirements.txt
+python tests/e2e_local.py
+```
+
+This runs every fault end to end against the mock LLM, without Docker.
+
+## Current limitations and roadmap
+
+Not built yet:
+
+- **Baseline comparison:** a "raw LLM with a shell, no policy, no verification" bot run against the same faults, with numbers.
+- **Remote connectors:** only the local Docker connector exists; remote Docker and Kubernetes are not implemented.
+- **Formal policy solver:** policy is plain Python rules today (a Z3-based solver is planned).
+- **Operator notifications:** reports and approvals live on the dashboard; Slack and email are not wired up.
+
+## Contributing
+
+1. Fork the repository.
+2. Create a feature branch.
+3. Make and test your change (`tests/e2e_local.py` covers every fault).
+4. Open a pull request describing the change and your test results.
+
+## License
+
+No license file is present in the repository yet. Add one (for example MIT or Apache-2.0) before accepting outside contributions.
+
+---
+
+<p align="center">
+<strong>NIRVIGHNAM</strong><br>
+<em>Systems that don't just detect failure. They recover from it, and prove it.</em>
+</p>
